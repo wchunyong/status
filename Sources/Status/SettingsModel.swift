@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import ServiceManagement
 import StatusCore
 
 /// 设置的可观察模型（SwiftUI 绑定用）。`@MainActor`，所有访问在主线程（B8）。
@@ -13,7 +14,59 @@ final class SettingsModel: ObservableObject {
     private let store: SettingsStore
     private var subscriptions = Set<AnyCancellable>()
 
-    init(store: SettingsStore) {
+    private let loginItem: any LoginItemService
+    @Published private(set) var loginItemMessage: String?
+
+    /// 登录项以系统为准，启动和返回设置页时仅同步状态，不自动注册。
+    var canManageLoginItem: Bool {
+        loginItem.canManage
+    }
+
+    func refreshLoginItem() {
+        guard canManageLoginItem else {
+            loginItemMessage = "请将 Status 移入「应用程序」后再管理登录项。"
+            return
+        }
+        let status = loginItem.status
+        let enabled = status == .enabled
+        if value.launchAtLogin != enabled { value.launchAtLogin = enabled }
+        switch status {
+        case .requiresApproval:
+            loginItemMessage = "请在系统设置的「登录项」中允许 Status。"
+        case .notFound:
+            loginItemMessage = "系统未找到此副本的登录项。开启开关可重新注册。"
+        default:
+            loginItemMessage = nil
+        }
+    }
+
+    func setLaunchAtLogin(_ enabled: Bool) {
+        refreshLoginItem()
+        guard canManageLoginItem, enabled != value.launchAtLogin else { return }
+        if enabled, loginItem.status == .requiresApproval { return }
+        do {
+            if enabled {
+                try loginItem.register()
+            } else {
+                try loginItem.unregister()
+            }
+            refreshLoginItem()
+            if value.launchAtLogin != enabled, loginItemMessage == nil {
+                loginItemMessage = "系统尚未应用更改，请检查登录项设置。"
+            }
+        } catch {
+            refreshLoginItem()
+            if loginItem.status != .requiresApproval, value.launchAtLogin != enabled {
+                let recovery = enabled && loginItem.status == .notFound
+                    ? " 如果「登录时打开」中有旧的 Status，请移除旧条目后再开启。"
+                    : ""
+                loginItemMessage = "无法更改登录项：\(error.localizedDescription)" + recovery
+            }
+        }
+    }
+
+    init(store: SettingsStore, loginItem: any LoginItemService = InstalledLoginItem(url: Bundle.main.bundleURL)) {
+        self.loginItem = loginItem
         self.store = store
         value = store.load()
         applyAppearance()
@@ -24,10 +77,12 @@ final class SettingsModel: ObservableObject {
             .removeDuplicates()
             .sink { [weak self] newValue in self?.persist(newValue) }
             .store(in: &subscriptions)
+        refreshLoginItem()
     }
 
     func reload() {
         value = store.load()
+        refreshLoginItem()
         applyAppearance()
     }
 
@@ -50,7 +105,7 @@ final class SettingsModel: ObservableObject {
     private func applyAppearance(_ settings: StatusSettings) {
         switch settings.appearance {
         case .system:
-            NSApp?.appearance = nil
+            if NSApp?.appearance != nil { NSApp?.appearance = nil }
         case .light:
             NSApp?.appearance = NSAppearance(named: .aqua)
         case .dark:

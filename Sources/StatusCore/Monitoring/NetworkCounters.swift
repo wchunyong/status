@@ -1,6 +1,6 @@
 import Foundation
 
-/// 网络接口累计字节计数快照（来自 getifaddrs，已聚合物理接口、排除环回）。
+/// 网络接口累计字节计数快照（单个接口，来自 NET_RT_IFLIST2）。
 public struct NetworkCounters: Sendable, Equatable, Codable {
     public let bytesIn: UInt64
     public let bytesOut: UInt64
@@ -35,5 +35,26 @@ public enum NetworkMath {
         let inRate = Double(curr.bytesIn &- prev.bytesIn) / intervalSeconds
         let outRate = Double(curr.bytesOut &- prev.bytesOut) / intervalSeconds
         return NetworkRate(bytesPerSecondIn: inRate, bytesPerSecondOut: outRate)
+    }
+}
+
+/// 只累计两次都存在的接口。失败清空基线，恢复时不能把历史流量当成增量。
+struct NetworkRateTracker {
+    private var previous: [UInt16: NetworkCounters]?
+
+    mutating func update(_ snapshot: [UInt16: NetworkCounters]?, interval: Double) -> NetworkRate {
+        defer { previous = snapshot }
+        guard let snapshot, let previous, !DeltaDecision.shouldDiscard(intervalSeconds: interval) else {
+            return NetworkRate(bytesPerSecondIn: 0, bytesPerSecondOut: 0)
+        }
+        var incoming = 0.0
+        var outgoing = 0.0
+        for (index, current) in snapshot {
+            guard let last = previous[index],
+                  let rate = NetworkMath.rate(prev: last, curr: current, intervalSeconds: interval) else { continue }
+            incoming += rate.bytesPerSecondIn
+            outgoing += rate.bytesPerSecondOut
+        }
+        return NetworkRate(bytesPerSecondIn: incoming, bytesPerSecondOut: outgoing)
     }
 }

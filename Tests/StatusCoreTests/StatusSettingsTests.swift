@@ -2,6 +2,25 @@
 import XCTest
 
 final class StatusSettingsTests: XCTestCase {
+    func testRestoresAnEntryPointForLegacyAllHiddenPreferences() throws {
+        let data = Data(#"{"hiddenItems":["cpu","memory","network"],"itemOrder":["memory","cpu","network"]}"#.utf8)
+        let settings = try JSONDecoder().decode(StatusSettings.self, from: data)
+        XCTAssertTrue(settings.isVisible(.memory))
+        XCTAssertEqual(settings.hiddenItems.count, 2)
+    }
+
+    func testCannotHideFinalMetric() {
+        var settings = StatusSettings()
+        for item in settings.itemOrder {
+            settings.setVisible(false, item: item)
+        }
+        XCTAssertEqual(settings.visibleItems, [.cpu])
+        XCTAssertTrue(settings.isVisible(.cpu))
+        settings.setVisible(true, item: .network)
+        settings.setVisible(false, item: .cpu)
+        XCTAssertEqual(settings.visibleItems, [.network])
+    }
+
     func testDefaults() {
         let s = StatusSettings()
         XCTAssertEqual(s.refreshIntervalSeconds, 1.0)

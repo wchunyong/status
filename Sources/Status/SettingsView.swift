@@ -1,20 +1,57 @@
+import ServiceManagement
 import StatusCore
 import SwiftUI
 
-/// 主设置界面（PRD §5.2 四 Tab）。绑定 SettingsModel，改动经 `SettingsModel` 的
+/// 主设置界面（PRD §5.2 五 Tab）。绑定 SettingsModel，改动经 `SettingsModel` 的
 /// `$value` 订阅自动 `persist()` 落盘并实时生效（持久化是 SettingsModel 的不变式）。
 struct SettingsView: View {
     @ObservedObject var model: SettingsModel
 
+    private enum Page: String, CaseIterable {
+        case general = "通用"
+        case network = "网络"
+        case memory = "内存"
+        case cpu = "CPU"
+        case display = "显示"
+    }
+
+    @State private var page = Page.general
+
     var body: some View {
-        TabView {
-            general.tabItem { Label("通用", systemImage: "gearshape") }
-            network.tabItem { Label("网络", systemImage: "network") }
-            memory.tabItem { Label("内存", systemImage: "memorychip") }
-            cpuTab.tabItem { Label("CPU", systemImage: "cpu") }
-            display.tabItem { Label("显示", systemImage: "rectangle.3.group") }
+        VStack(spacing: 0) {
+            HStack(spacing: 2) {
+                ForEach(Page.allCases, id: \.self) { item in
+                    Button {
+                        page = item
+                    } label: {
+                        Text(item.rawValue)
+                            .fontWeight(page == item ? .semibold : .regular)
+                            .frame(maxWidth: .infinity, minHeight: 28)
+                            .contentShape(Rectangle())
+                            .background(.primary.opacity(page == item ? 0.12 : 0), in: RoundedRectangle(cornerRadius: 7))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(page == item ? .isSelected : [])
+                }
+            }
+            .padding(3)
+            .background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 9))
+            .padding(.horizontal, 24)
+            .padding(.top, 18)
+            switch page {
+            case .general: general
+            case .network: network
+            case .memory: memory
+            case .cpu: cpuTab
+            case .display: display
+            }
         }
         .frame(width: 500, height: 380)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .onAppear { model.refreshLoginItem() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            model.refreshLoginItem()
+        }
     }
 
     // MARK: 通用
@@ -32,12 +69,16 @@ struct SettingsView: View {
                 Text("深色").tag(AppearanceMode.dark)
             }
             Toggle("开机自启动", isOn: Binding(
-                get: { model.value.launchAtLogin },
-                set: { newValue in
-                    model.value.launchAtLogin = newValue
-                    LoginItemManager.setEnabled(newValue)
-                }
+                get: { model.canManageLoginItem && model.value.launchAtLogin },
+                set: { model.setLaunchAtLogin($0) }
             ))
+            .disabled(!model.canManageLoginItem)
+            if let message = model.loginItemMessage {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(message).font(.callout)
+                    Button("打开登录项设置") { SMAppService.openSystemSettingsLoginItems() }
+                }
+            }
         }
         .formStyle(.grouped)
         .padding()
@@ -83,7 +124,7 @@ struct SettingsView: View {
 
     private var cpuTab: some View {
         Form {
-            Toggle("显示单核占用（菜单详情）", isOn: $model.value.showCPUPerCore)
+            Toggle("显示单核占用（详情浮窗）", isOn: $model.value.showCPUPerCore)
         }
         .formStyle(.grouped)
         .padding()
@@ -97,6 +138,7 @@ struct SettingsView: View {
                 ForEach(Array(model.value.itemOrder.enumerated()), id: \.element) { index, item in
                     HStack {
                         Toggle(item.title, isOn: bindingForVisible(item))
+                            .disabled(model.value.isVisible(item) && model.value.visibleItems.count == 1)
                         Spacer()
                         Button("↑") { move(from: index, delta: -1) }
                             .disabled(index == 0)
@@ -114,13 +156,7 @@ struct SettingsView: View {
     private func bindingForVisible(_ item: StatusItem) -> Binding<Bool> {
         Binding(
             get: { model.value.isVisible(item) },
-            set: { visible in
-                if visible {
-                    model.value.hiddenItems.remove(item)
-                } else {
-                    model.value.hiddenItems.insert(item)
-                }
-            }
+            set: { model.value.setVisible($0, item: item) }
         )
     }
 

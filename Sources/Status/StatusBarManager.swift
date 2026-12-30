@@ -2,13 +2,12 @@ import AppKit
 import StatusCore
 import SwiftUI
 
-/// 管理状态栏项（三模块两行）+ 下拉浮窗。@MainActor（B8）。
-/// 状态栏：`StatusBarItemView`（NSHostingView 装 SwiftUI 内容，图5 样式，R-014 修订）。
-/// 浮窗：手动定位的 `NSPanel` + SwiftUI 详情（R-018，D4）。两者都绑定 MonitorModel，随 1s 采样自动刷新。
+/// 系统菜单栏按钮承载双行模板图。仅展开详情时创建 SwiftUI 内容。
 @MainActor
 final class StatusBarManager: NSObject {
     private enum Layout {
-        static let panelWidth: CGFloat = 316
+        static let buttonPadding: CGFloat = 8
+        static let panelWidth: CGFloat = 280
         static let fallbackPanelHeight: CGFloat = 392
         static let screenPadding: CGFloat = 8
         static let menuBarGap: CGFloat = 6
@@ -19,7 +18,7 @@ final class StatusBarManager: NSObject {
     var shouldShowPopover: (() -> Bool)?
 
     private let statusItem: NSStatusItem
-    private let statusBarView: StatusBarItemView
+    private var renderer: StatusBarRenderer?
     private let settingsModel: SettingsModel
     private let monitorModel: MonitorModel
     private let powerControllerViewModel: PowerControllerViewModel
@@ -31,18 +30,39 @@ final class StatusBarManager: NSObject {
         self.settingsModel = settingsModel
         self.monitorModel = monitorModel
         powerControllerViewModel = PowerControllerViewModel(settings: settingsModel)
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        statusBarView = StatusBarItemView(monitor: monitorModel, settings: settingsModel)
+        let initial = StatusBarItemContent(sample: monitorModel.sample, settings: settingsModel.value)
+        statusItem = NSStatusBar.system.statusItem(withLength: initial.imageSize.width + Layout.buttonPadding)
         super.init()
+        // macOS 27 首次布局期间访问 button 会触发 AppKit 递归布局。
+        // 让状态项先完成挂载，再订阅最新快照，避免首帧重复绘制。
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(100)) { [weak self] in
+            self?.configureButton()
+        }
+    }
 
-        statusBarView.setOnClick { [weak self] in self?.togglePopover() }
-        // NSStatusItem.view 已弃用（10.14+），但自定义多行布局仍需它；macOS 14/26 可用。
-        statusItem.view = statusBarView
+    private func configureButton() {
+        guard let button = statusItem.button else { return }
+        button.target = self
+        button.action = #selector(togglePopover)
+        button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        button.imagePosition = .imageOnly
+        renderer = StatusBarRenderer(monitor: monitorModel, settings: settingsModel) { [weak statusItem, weak button] content in
+            let length = content.imageSize.width + Layout.buttonPadding
+            if statusItem?.length != length { statusItem?.length = length }
+            button?.image = content.image()
+            button?.setAccessibilityLabel(content.accessibilityText)
+        }
+    }
+
+    func shutdown() {
+        closePopover()
+        powerControllerViewModel.shutdown()
+        NSStatusBar.system.removeStatusItem(statusItem)
     }
 
     // MARK: 浮窗
 
-    private func togglePopover() {
+    @objc private func togglePopover() {
         if detailPanel?.isVisible == true {
             closePopover()
             return
@@ -88,11 +108,10 @@ final class StatusBarManager: NSObject {
     }
 
     private func panelFrame(size: NSSize) -> NSRect {
-        let screen = statusBarView.window?.screen ?? NSScreen.main
+        let button = statusItem.button
+        let screen = button?.window?.screen ?? NSScreen.main
         let visibleFrame = screen?.visibleFrame ?? .zero
-        let statusFrame = statusBarView.window?.convertToScreen(
-            statusBarView.convert(statusBarView.bounds, to: nil)
-        )
+        let statusFrame = button.flatMap { $0.window?.convertToScreen($0.convert($0.bounds, to: nil)) }
         let preferredMidX = statusFrame?.midX ?? visibleFrame.midX
         let x = min(
             max(preferredMidX - size.width / 2, visibleFrame.minX + Layout.screenPadding),
@@ -107,6 +126,7 @@ final class StatusBarManager: NSObject {
     }
 
     private func panelSize(for hosting: NSHostingController<DetailPanelView>) -> NSSize {
+        hosting.view.frame.size = NSSize(width: Layout.panelWidth, height: Layout.fallbackPanelHeight)
         hosting.view.layoutSubtreeIfNeeded()
         let measured = hosting.sizeThatFits(in: NSSize(width: Layout.panelWidth, height: CGFloat.greatestFiniteMagnitude))
         let height = measured.height.isFinite && measured.height > 100
@@ -119,7 +139,7 @@ final class StatusBarManager: NSObject {
         removeDismissMonitors()
         let localMask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .keyDown]
         localEventMonitor = NSEvent.addLocalMonitorForEvents(matching: localMask) { [weak self] event in
-            if event.window !== self?.detailPanel {
+            if event.window !== self?.detailPanel, event.window !== self?.statusItem.button?.window {
                 self?.closePopover()
             }
             return event

@@ -33,16 +33,28 @@ public enum CPUUsage {
     /// - totalDelta 为 0（采样间隔内无 tick 推进）→ 0
     /// - 单核计数回退（curr < prev，核心被重置）→ 该核 delta 记 0，不溢出（B1 防御）
     public static func fraction(prev: [CPUTicks], curr: [CPUTicks]) -> Double {
-        guard prev.count == curr.count, !curr.isEmpty else { return 0 }
+        usage(prev: prev, curr: curr).total
+    }
+
+    /// 总占用按 tick 加权，逐核占用按逻辑核心顺序输出。计数异常只影响对应核心。
+    static func usage(prev: [CPUTicks], curr: [CPUTicks]) -> (total: Double, cores: [Double]) {
+        var cores = [Double](repeating: 0, count: curr.count)
+        guard prev.count == curr.count else { return (0, cores) }
         var busyDelta: UInt64 = 0
         var totalDelta: UInt64 = 0
-        for (p, c) in zip(prev, curr) {
-            busyDelta &+= c.busy >= p.busy ? c.busy &- p.busy : 0
-            totalDelta &+= c.total >= p.total ? c.total &- p.total : 0
+        for index in curr.indices {
+            let p = prev[index]
+            let c = curr[index]
+            guard c.user >= p.user, c.system >= p.system, c.nice >= p.nice, c.idle >= p.idle,
+                  c.total > p.total, c.busy >= p.busy else { continue }
+            let busy = c.busy - p.busy
+            let total = c.total - p.total
+            guard busy <= total else { continue }
+            busyDelta += busy
+            totalDelta += total
+            cores[index] = Double(busy) / Double(total)
         }
-        guard totalDelta > 0 else { return 0 }
-        if busyDelta > totalDelta { busyDelta = totalDelta }
-        return Double(busyDelta) / Double(totalDelta)
+        return (totalDelta == 0 ? 0 : Double(busyDelta) / Double(totalDelta), cores)
     }
 
     /// 占用百分比 0...100。

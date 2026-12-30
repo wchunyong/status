@@ -12,19 +12,21 @@ public struct ByteFormatter: Sendable {
     private static let mb = 1024.0 * 1024.0
     private static let gb = 1024.0 * 1024.0 * 1024.0
 
-    /// 拆成 (value, unit)，便于 usedOfTotal 这种「值 / 值 单位」组合。
+    private func usesGB(_ bytes: UInt64) -> Bool {
+        unit == .gb || (unit == .autoGB && Double(bytes) >= Self.gb)
+    }
+
     public func components(bytes: UInt64) -> (value: String, unit: String) {
-        let v = Double(bytes)
-        switch unit {
-        case .autoGB:
-            return v >= Self.gb
-                ? (String(format: "%.1f", v / Self.gb), "GB")
-                : (String(format: "%.0f", v / Self.mb), "MB")
-        case .gb:
-            return (String(format: "%.1f", v / Self.gb), "GB")
-        case .mb:
-            return (String(format: "%.0f", v / Self.mb), "MB")
-        }
+        usesGB(bytes)
+            ? (String(format: "%.1f", Double(bytes) / Self.gb), "GB")
+            : (String(format: "%.0f", Double(bytes) / Self.mb), "MB")
+    }
+
+    /// 菜单栏容量对直接从字节取整，避免先保留一位小数再取整。
+    fileprivate func shortComponents(bytes: UInt64) -> (value: Int, unit: String) {
+        let gigabytes = usesGB(bytes)
+        let scaled = Double(bytes) / (gigabytes ? Self.gb : Self.mb)
+        return (Int(scaled.rounded()), gigabytes ? "G" : "M")
     }
 
     public func format(bytes: UInt64) -> String {
@@ -76,38 +78,19 @@ public struct StatusBarByteRateFormatter: Sendable {
     }
 
     public func format(bytesPerSecond bps: Double) -> String {
-        switch unit {
-        case .auto:
-            return bps >= 1000.0 * 1024.0 ? fixedMB(bps) : fixedKB(bps)
-        case .kbs: return fixedKB(bps)
-        case .mbs: return fixedMB(bps)
-        case .kbps: return fixedBits(bps * 8 / 1000, unit: "Kbps")
-        case .mbps: return fixedBits(bps * 8 / 1_000_000, unit: "Mbps")
+        guard bps.isFinite, bps >= 0 else { return "—" }
+        let bits = unit == .kbps || unit == .mbps
+        let units = bits ? ["Kbps", "Mbps", "Gbps", "Tbps", "Pbps"] : ["KB/s", "MB/s", "GB/s", "TB/s", "PB/s"]
+        let base = bits ? 1000.0 : 1024.0
+        var index = unit == .mbs || unit == .mbps ? 1 : 0
+        var value = (bits ? bps * 8 : bps) / base
+        if index == 1 { value /= base }
+        while value.rounded() >= 1000, index < units.count - 1 {
+            value /= base
+            index += 1
         }
-    }
-
-    private func fixedKB(_ bps: Double) -> String {
-        "\(Self.paddedInteger(bps / 1024)) KB/s"
-    }
-
-    private func fixedMB(_ bps: Double) -> String {
-        "\(Self.paddedCompact(bps / (1024 * 1024))) MB/s"
-    }
-
-    private func fixedBits(_ value: Double, unit: String) -> String {
-        "\(Self.paddedCompact(value)) \(unit)"
-    }
-
-    private static func paddedInteger(_ value: Double) -> String {
-        String(format: "%3.0f", min(999, max(0, value.rounded())))
-    }
-
-    private static func paddedCompact(_ value: Double) -> String {
-        let clamped = max(0, value)
-        if clamped < 10 {
-            return String(format: "%.1f", clamped)
-        }
-        return String(format: "%3.0f", min(999, clamped.rounded()))
+        let decimal = (bits || index > 0) && value < 9.95
+        return String(format: decimal ? "%.1f" : "%3.0f", value) + " " + units[index]
     }
 }
 
@@ -128,9 +111,10 @@ public struct MemoryDisplayFormatter: Sendable {
         case .usedOnly:
             return bf.format(bytes: memory.usedBytes)
         case .usedOfTotal:
-            let used = bf.components(bytes: memory.usedBytes)
-            let total = bf.components(bytes: memory.totalBytes)
-            return "\(used.value) / \(total.value) \(total.unit)"
+            let used = bf.shortComponents(bytes: memory.usedBytes)
+            let total = bf.shortComponents(bytes: memory.totalBytes)
+            let suffix = used.unit == total.unit ? "" : used.unit
+            return "\(used.value)\(suffix)/\(total.value)\(total.unit)"
         case .percent:
             return "\(String(format: "%.0f", memory.usedFraction * 100))%"
         }
