@@ -4,7 +4,10 @@ import XCTest
 
 final class DeadlineTests: XCTestCase {
     func testValidationIsIsolatedFromStandardLab() {
-        #if FAN_QUALIFICATION
+        #if FAN_LOCAL_STATUS
+            XCTAssertEqual(FanIdentity.app, "com.wchunyong.status")
+            XCTAssertEqual(FanIdentity.sessionSeconds, 180)
+        #elseif FAN_QUALIFICATION
             XCTAssertEqual(FanIdentity.app, "com.wchunyong.status.fanlab.trial6")
             XCTAssertEqual(FanIdentity.sessionSeconds, 180)
         #else
@@ -51,7 +54,7 @@ final class DeadlineTests: XCTestCase {
             if let target = try curve.update(mean: mean, peak: mean, at: time) { targets.append(target) }
         }
         var expected: [Float] = [1350, 1458, 1612, 1739, 1859, 2006, 2119]
-        #if FAN_QUALIFICATION
+        #if FAN_QUALIFICATION || FAN_LOCAL_STATUS
             expected += [1941, 1754, 1597, 1478, 1350]
         #endif
         XCTAssertEqual(targets, expected)

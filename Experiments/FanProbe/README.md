@@ -14,7 +14,11 @@ STATUS_FAN_LAB=1 swift test --scratch-path .build/status-fan-trial -Xswiftc -DFA
 ./Experiments/FanProbe/package-lab.sh
 # 单独生成 build/StatusFanTrial.app，仅用于有人值守的 180 秒测试
 ./Experiments/FanProbe/package-lab.sh --qualification
+# 本机替换包，使用现有 Status 标识和图标，保持 180 秒时限
+./scripts/package.sh --fan
 ```
+
+本机替换包为 Status 0.1.3（构建 4），仅供已验证机型使用。它与日常版共用应用标识和设置，内嵌的服务及看护分别签为 `com.wchunyong.status.helper` 和 `com.wchunyong.status.watch`。安装前备份原应用，退出旧进程，安装到 `/Applications/Status.app`，确保签名完整且安装路径符合下文要求。普通 `./scripts/package.sh` 仍不包含温控。若要回退，先停止调速，确认交还，移除服务再换回备份。
 
 普通实验包时限为 60 秒。验收包使用独立的 .trial6 标识、服务名和构建目录，与普通实验包共用硬件互斥锁。两者都按单调时钟计算剩余时间，最后一次等待最多取剩余时长。到期开始交还，读回确认和风扇物理减速需要额外时间。两种包均不可自动续跑。
 
