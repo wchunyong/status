@@ -35,6 +35,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.updateSamplerInterval(interval)
             }
 
+        #if FAN_LAB
+            NSWorkspace.shared.notificationCenter.addObserver(
+                self, selector: #selector(stopFan), name: NSWorkspace.willSleepNotification, object: nil
+            )
+        #endif
         // B4：监听系统唤醒，重置采集基线，丢弃下一次差值
         NSWorkspace.shared.notificationCenter.addObserver(
             self, selector: #selector(didWake),
@@ -59,7 +64,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         startSampler(interval: interval)
     }
 
+    #if FAN_LAB
+        @objc private func stopFan() {
+            FanLabModel.shared.stop()
+        }
+    #endif
+
     func applicationWillTerminate(_: Notification) {
+        #if FAN_LAB
+            stopFan()
+        #endif
         sampler?.stop()
         statusBar?.shutdown()
         refreshIntervalObserver?.cancel()
@@ -67,6 +81,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func didWake() {
+        #if FAN_LAB
+            stopFan()
+        #endif
         Task { await monitor.resetAfterWake() }
     }
 

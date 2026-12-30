@@ -39,10 +39,8 @@ final class RecoveryTests: XCTestCase {
     func testAcceleratedDayOfSamplingAndSessionChurn() throws {
         var samples = 0
         for _ in 0 ..< 1440 {
-            let id = UUID()
-            let listener = try FanLink(listen: id)
-            let worker = try FanLink(connect: id)
-            let client = try listener.acceptClient(uid: getuid())
+            let (client, endpoint) = try FanLink.pair()
+            let worker = try FanLink(channel: endpoint)
             var curve = try SessionCurve(low: 49, high: 90)
             var rpm: Float = 1000
             for tick in 0 ..< 30 {

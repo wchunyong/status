@@ -1,9 +1,10 @@
 #if FAN_LAB
     import FanLink
+    import ServiceManagement
     import SwiftUI
 
     struct FanLabView: View {
-        @StateObject var model: FanLabModel
+        @ObservedObject var model: FanLabModel
 
         var body: some View {
             VStack(alignment: .leading, spacing: 13) {
@@ -18,128 +19,157 @@
                 Divider()
                 Group {
                     Stepper("起始温度  \(model.low) °C", value: $model.low, in: 40 ... 55)
-                    Stepper("上限温度  \(model.high) °C", value: $model.high, in: 75 ... 90)
+                    Stepper("曲线终点  \(model.high) °C", value: $model.high, in: 75 ... 90)
                 }
                 .disabled(model.running)
-                Text("目标限制在 1350–2500 RPM。切换页面、关闭设置或休眠会结束本次控制。")
+                Text("1350–2500 RPM · 峰值超过 78 °C 停止。关闭设置后继续，休眠或退出时交还系统。")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Divider()
                 HStack {
                     Text(model.message).font(.callout).fixedSize(horizontal: false, vertical: true)
                     Spacer()
-                    Button(model.running ? "交还系统" : "授权运行 60 秒") {
+                    if model.pending {
+                        Button("前往批准") { SMAppService.openSystemSettingsLoginItems() }
+                    }
+                    Button(model.serviceAction) { model.configure() }.disabled(model.running)
+                    Button(model.running ? "交还系统" : "运行 60 秒") {
                         if model.running { model.stop() } else { model.start() }
                     }
                     .buttonStyle(.borderedProminent)
-                    .disabled(!model.running && !model.canStart)
+                    .disabled(!model.running && (!model.canStart || !model.enabled))
                 }
             }
             .padding(28)
             .onAppear { model.refresh() }
-            .onDisappear { model.stop() }
-            .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.willSleepNotification)) { _ in
-                model.stop()
-            }
-            .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { note in
-                if (note.object as? NSWindow)?.delegate is SettingsWindowController { model.stop() }
-            }
-            .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
-                model.stop()
-            }
         }
     }
 
     @MainActor
     final class FanLabModel: ObservableObject {
+        static let shared = FanLabModel()
         @Published var low = 49
         @Published var high = 90
         @Published var readout = "—"
         @Published var message = "请先退出其他风扇控制工具。"
         @Published private(set) var running = false
         @Published private(set) var canStart = false
-        private var listener: FanLink?
-        private var connection: FanLink?
+        @Published private var status = SMAppService.Status.notRegistered
+        private let service = SMAppService.daemon(plistName: FanIdentity.helper + ".plist")
+        private var session: FanLauncher?
         private var revision = 0
+        let installed: Bool = {
+            let app = Bundle.main.bundleURL
+            guard app.deletingLastPathComponent().path == "/Applications",
+                  Bundle.main.bundleIdentifier == FanIdentity.app else { return false }
+            let helper = app.appendingPathComponent("Contents/MacOS/FanProbe")
+            return (try? protectedHelper(at: helper.path)) != nil
+        }()
+
+        var pending: Bool {
+            status == .requiresApproval
+        }
+
+        var enabled: Bool {
+            installed && status == .enabled
+        }
+
+        var serviceAction: String {
+            status == .enabled || pending ? "移除服务" : "启用服务"
+        }
+
+        func configure() {
+            guard !running else { return }
+            do {
+                switch service.status {
+                case .enabled, .requiresApproval: try service.unregister()
+                default:
+                    guard installed else {
+                        revision += 1
+                        message = "需管理员将实验包安装到 /Applications，详见实验说明。"
+                        return
+                    }
+                    try service.register()
+                }
+                refresh()
+            } catch {
+                status = service.status
+                message = "操作失败，请检查系统登录项和实验包签名。"
+            }
+        }
 
         @discardableResult
-        func apply(_ row: String) -> Bool {
-            canStart = false
-            let fields = row.split(separator: ",", omittingEmptySubsequences: false)
-            let data = fields.compactMap { Float($0) }
-            guard fields.count == 7, data.count == 7, data.allSatisfy(\.isFinite) else {
+        func apply(_ sample: FanSample?) -> Bool {
+            canStart = sample?.canStart == true
+            guard let sample else {
                 readout = "—"
                 message = "无法读取风扇，已停用控制。"
                 return false
             }
-            readout = String(format: "%.1f °C   %.0f RPM", data[4], data[2])
-            canStart = data[1] == 0 && (900 ... 1150).contains(data[2]) &&
-                (999 ... 1150).contains(data[3]) && (5 ... 75).contains(data[5])
+            readout = String(format: "%.1f °C   %.0f RPM", sample.mean, sample.rpm)
             message = canStart ? "当前由系统控制。请保持其他风扇工具关闭。" : "请退出其他风扇工具，待系统低速运行后刷新。"
-            return data[1] == 0
+            return sample.mode == 0
+        }
+
+        private nonisolated static func read() -> FanSample? {
+            try? FanReader(SMC()).sample()
         }
 
         func refresh() {
-            guard !running, let tool = FanLauncher.bundled else { return }
+            guard !running else { return }
+            status = service.status
             revision += 1
             let token = revision
             canStart = false
             Task {
-                let row = await Task.detached(priority: .utility) { tool.read() }.value
-                if revision == token { apply(row) }
+                let sample = await Task.detached(priority: .utility) { Self.read() }.value
+                if revision == token { apply(sample) }
             }
         }
 
         func stop() {
             guard running else { return }
             message = "正在停止，等待确认…"
-            connection?.stop()
-            listener?.stop()
-            listener = nil
+            session?.stop()
+            session = nil
         }
 
         func start() {
-            let id = UUID()
-            guard canStart, !running, let tool = FanLauncher.bundled, let server = try? FanLink(listen: id) else { return }
+            guard installed, canStart, !running, service.status == .enabled, let driver = try? FanLauncher() else { return }
             revision += 1
-            listener = server
+            session = driver
             running = true
-            canStart = false
-            message = "等待本次实验授权…"
-            let thresholds = (low, high)
-            Task.detached(priority: .utility) { [weak self] in
-                guard let peer = try? server.acceptClient() else { return }
-                defer { peer.stop() }
-                while let sample = try? peer.receiveSample() {
-                    guard await self?.update(server, peer, sample) == true else { break }
-                }
-            }
-            Task {
-                let result = await Task.detached(priority: .utility) { tool.launch(id, thresholds) }.value
-                server.stop()
-                connection?.stop()
-                connection = nil
-                listener = nil
-                let row = await Task.detached(priority: .utility) { tool.read() }.value
-                finished(row, confirmed: result)
+            message = "正在检查控制权…"
+            Task { [low, high] in
+                let result = await Task.detached(priority: .utility) { [self] in
+                    let confirmed = driver.run(low: low, high: high) { sample in
+                        Task { @MainActor in
+                            guard session === driver else { return }
+                            readout = String(format: "%.1f °C   %.0f RPM", sample.mean, sample.rpm)
+                            message = String(format: "硬件目标 %.0f RPM · 最多 60 秒", sample.target)
+                        }
+                    }
+                    var sample = Self.read()
+                    if !confirmed {
+                        for _ in 0 ..< 12 where sample?.mode != 0 {
+                            try? await Task.sleep(for: .milliseconds(250))
+                            sample = Self.read()
+                        }
+                    }
+                    return (sample, confirmed)
+                }.value
+                session = nil
+                finished(result.0, confirmed: result.1)
             }
         }
 
-        func finished(_ row: String, confirmed: Bool) {
+        func finished(_ sample: FanSample?, confirmed: Bool) {
             running = false
-            if apply(row) {
+            if apply(sample) {
                 message = confirmed ? "已交还系统自动控制。" : "会话取消或中断，已读回系统自动模式。"
             } else {
                 canStart = false
                 message = "未确认自动模式，请立即检查并恢复原风扇工具。"
             }
-        }
-
-        private func update(_ server: FanLink, _ peer: FanLink, _ sample: FanSnapshot) -> Bool {
-            guard server === listener, (try? peer.renew()) != nil else { return false }
-            connection = peer
-            readout = String(format: "%.1f °C   %.0f RPM", sample.mean, sample.rpm)
-            message = String(format: "硬件目标 %.0f RPM · 会话最多 60 秒", sample.target)
-            return true
         }
     }
 #endif

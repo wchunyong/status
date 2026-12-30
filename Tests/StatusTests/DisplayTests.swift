@@ -130,20 +130,26 @@ extension DisplayTests {
 }
 
 #if FAN_LAB
+    import FanLink
+
     extension DisplayTests {
         @MainActor
         func testUnconfirmedHandbackIsVisible() {
             let state = FanLabModel()
-            state.finished("1,1,1520,1520,55,58,1550", confirmed: false)
+            state.finished(FanSample(mode: 1, rpm: 1520, target: 1520, mean: 55, peak: 58), confirmed: false)
             XCTAssertFalse(state.canStart)
             XCTAssertTrue(state.message.contains("未确认"))
-            state.finished("1,0,1550,1520,55,58,1550", confirmed: false)
+            state.finished(FanSample(mode: 0, rpm: 1550, target: 1520, mean: 55, peak: 58), confirmed: false)
             XCTAssertTrue(state.message.contains("自动"))
             XCTAssertFalse(state.canStart)
-            state.finished("1,0,bad,1000,55,58,1550", confirmed: true)
+            state.finished(nil, confirmed: true)
             XCTAssertTrue(state.message.contains("未确认"))
-            state.finished("bad", confirmed: false)
-            XCTAssertTrue(state.message.contains("未确认"))
+        }
+
+        @MainActor
+        func testDevelopmentBundleCannotRegisterPrivilegedService() {
+            let state = FanLabModel()
+            XCTAssertFalse(state.installed)
         }
 
         @MainActor
@@ -153,14 +159,14 @@ extension DisplayTests {
             XCTAssertEqual(state.low, 49)
             XCTAssertEqual(state.high, 90)
             XCTAssertFalse(state.canStart)
-            state.apply("1,1,1420,1410,55.32,58,1500")
+            state.apply(FanSample(mode: 1, rpm: 1420, target: 1410, mean: 55.32, peak: 58))
             XCTAssertFalse(state.canStart)
-            state.apply("1,0,1001,1000,54.25,57,1500")
+            state.apply(FanSample(mode: 0, rpm: 1001, target: 1000, mean: 54.25, peak: 57))
             XCTAssertTrue(state.canStart)
             let content = FanLabView(model: state).frame(width: 500, height: 320)
             let view = NSHostingView(rootView: content.background(Color(nsColor: .windowBackgroundColor)))
             try capture(view, name: "FanLab")
-            state.apply("bad")
+            state.apply(nil)
             XCTAssertFalse(state.canStart)
         }
     }

@@ -1,3 +1,4 @@
+import FanLink
 @testable import FanProbe
 import XCTest
 

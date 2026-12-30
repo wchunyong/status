@@ -1,19 +1,24 @@
 import Foundation
 import IOKit
 
-struct ProbeError: Error, CustomStringConvertible {
-    let description: String
-    init(_ description: String) {
+public struct ProbeError: Error, CustomStringConvertible {
+    public let description: String
+    public init(_ description: String) {
         self.description = description
     }
 }
 
 /// 仅供 Mac16,10 的独立验证工具使用。SMC 结构复用自已移除的 Fan.swift。
-final class SMC {
+public final class SMC: FanSensors {
     private let connection: io_connect_t
     private var metadata: [String: SMCKeyInfoData] = [:]
 
-    init() throws {
+    public init() throws {
+        var model = [CChar](repeating: 0, count: 64)
+        var length = model.count
+        guard sysctlbyname("hw.model", &model, &length, nil, 0) == 0,
+              String(bytes: model.prefix(while: { $0 != 0 }).map { UInt8(bitPattern: $0) }, encoding: .utf8) == "Mac16,10"
+        else { throw ProbeError("Unsupported model") }
         guard MemoryLayout<SMCParamStruct>.stride == 80,
               MemoryLayout<SMCParamStruct>.offset(of: \.bytes) == 48
         else {
@@ -66,20 +71,23 @@ final class SMC {
         return try call(key, 5).bytes
     }
 
-    func setManual(_ enabled: Bool) throws {
-        _ = try call("F0Md", 6, data: [enabled ? 1 : 0])
-    }
+    #if FAN_HELPER
+        public func setManual(_ enabled: Bool) throws {
+            _ = try call("F0Md", 6, data: [enabled ? 1 : 0])
+        }
 
-    func setTarget(_ rpm: Float) throws {
-        guard (1350 ... 2500).contains(rpm) else { throw ProbeError("Target out of trial range") }
-        _ = try call("F0Tg", 6, data: withUnsafeBytes(of: rpm) { Array($0) })
-    }
+        public func setTarget(_ rpm: Float) throws {
+            guard (1350 ... 2500).contains(rpm) else { throw ProbeError("Target out of trial range") }
+            _ = try call("F0Tg", 6, data: withUnsafeBytes(of: rpm) { Array($0) })
+        }
 
-    func byte(_ key: String) throws -> UInt8 {
+    #endif
+
+    public func byte(_ key: String) throws -> UInt8 {
         try read(key, type: "ui8 ", size: 1).b0
     }
 
-    func float(_ key: String) throws -> Float {
+    public func float(_ key: String) throws -> Float {
         let bytes = try read(key, type: "flt ", size: 4)
         let value = withUnsafeBytes(of: bytes) { $0.loadUnaligned(as: Float.self) }
         guard value.isFinite else { throw ProbeError("Non-finite value: \(key)") }

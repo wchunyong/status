@@ -1,3 +1,5 @@
+import FanLink
+
 struct Observation {
     let mode: UInt8
     let rpm: Float

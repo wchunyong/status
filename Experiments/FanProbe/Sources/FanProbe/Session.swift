@@ -1,4 +1,5 @@
 import Darwin
+import FanLink
 
 struct SessionCurve {
     let low: Float

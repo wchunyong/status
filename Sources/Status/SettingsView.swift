@@ -48,7 +48,7 @@ struct SettingsView: View {
             case .cpu: cpuTab
             case .display: display
             #if FAN_LAB
-                case .fan: FanLabView(model: FanLabModel())
+                case .fan: FanLabView(model: .shared)
             #endif
             }
         }

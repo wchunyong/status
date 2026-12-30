@@ -1,5 +1,7 @@
 import Darwin
+import FanLink
 import Foundation
+import Security
 
 /// The worker owns all normal writes. Kill a stalled worker before resetting the fan.
 func supervise(_ child: Process, timeout: Int32 = 5500, restore: () throws -> Void) throws {
@@ -31,19 +33,37 @@ extension SMC {
     }
 }
 
-func runGuard(_ smc: SMC, arguments: [String]) throws {
-    try SessionLock.withNew { lock in
-        // Prime a separate SMC connection and validate the mode key before arming.
-        guard try smc.byte("F0Md") == 0 else { throw ProbeError("Not automatic") }
-        let child = Process()
-        child.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
-        child.standardInput = FileHandle(fileDescriptor: lock, closeOnDealloc: false)
-        child.arguments = ["--worker"] + arguments.dropFirst()
-        try supervise(child) {
-            try smc.releaseFan()
-            try SessionLock.clear(lock)
-            print("Guard verified automatic mode")
-        }
-        print("Worker verified automatic mode")
+func restorePending(_ id: UUID?) throws {
+    try SessionLock.recover(id: id) {
+        let smc = try SMC()
+        _ = try smc.byte("F0Md")
+        try smc.releaseFan()
+    }
+}
+
+func workerExecutable(at path: String) throws -> URL {
+    let url = try protectedHelper(at: path)
+    var code: SecStaticCode?
+    var requirement: SecRequirement?
+    let rule = try FanIdentity.requirement(for: FanIdentity.helper)
+    guard SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess, let code,
+          SecRequirementCreateWithString(rule as CFString, [], &requirement) == errSecSuccess, let requirement,
+          SecStaticCodeCheckValidity(code, [], requirement) == errSecSuccess
+    else { throw ProbeError("Worker signature check failed") }
+    return url
+}
+
+func runGuard(channel: FileHandle, low: Int, high: Int) throws {
+    _ = try SessionCurve(low: low, high: high)
+    let id = UUID()
+    let child = Process()
+    child.executableURL = try workerExecutable(at: CommandLine.arguments[0])
+    child.standardInput = channel
+    child.arguments = ["--worker", id.uuidString, String(low), String(high)]
+    do {
+        try supervise(child) { try restorePending(id) }
+    } catch {
+        try restorePending(id)
+        throw error
     }
 }

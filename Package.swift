@@ -24,6 +24,8 @@ let package = Package(
         .executableTarget(name: "Status", dependencies: fanLab ? ["StatusCore", "FanLink"] : ["StatusCore"],
                           swiftSettings: labFlags),
         .testTarget(name: "StatusCoreTests", dependencies: ["StatusCore"]),
-        .testTarget(name: "StatusTests", dependencies: ["Status", "StatusCore"], swiftSettings: labFlags),
+        .testTarget(name: "StatusTests",
+                    dependencies: fanLab ? ["Status", "StatusCore", "FanLink"] : ["Status", "StatusCore"],
+                    swiftSettings: labFlags),
     ] + (fanLab ? [.target(name: "FanLink", path: "Experiments/FanProbe/Sources/FanLink")] : [])
 )

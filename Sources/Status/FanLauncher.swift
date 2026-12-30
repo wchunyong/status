@@ -1,55 +1,51 @@
 #if FAN_LAB
+    import FanLink
     import Foundation
+    import os
 
-    /// Local lab builds only. The administrator command runs a pinned copy in a
-    /// private root-owned directory. No login item, launch daemon or saved password.
-    struct FanLauncher {
-        let path: String
-        let digest: String
+    /// One XPC request per session. The worker gets a private socket, never a filesystem path.
+    final class FanLauncher: Sendable {
+        private let client: FanLink
+        private let endpoint: FileHandle
+        private let result = OSAllocatedUnfairLock<Bool?>(initialState: nil)
+        private let done = DispatchSemaphore(value: 0)
 
-        static var bundled: Self? {
-            guard let path = Bundle.main.path(forAuxiliaryExecutable: "FanProbe"),
-                  let digest = Bundle.main.object(forInfoDictionaryKey: "FanProbeSHA256") as? String,
-                  digest.count == 64, digest.allSatisfy(\.isHexDigit) else { return nil }
-            return Self(path: path, digest: digest)
+        init() throws {
+            (client, endpoint) = try FanLink.pair()
         }
 
-        func read() -> String {
-            execute(path, []).split(whereSeparator: \.isNewline).last.map(String.init) ?? ""
+        func stop() {
+            client.stop()
         }
 
-        func launch(_ id: UUID, _ thresholds: (Int, Int)) -> Bool {
-            let script = #"""
-            on run argv
-              set src to quoted form of item 1 of argv
-              set cmd to "set -eu
-            umask 077
-            d=$(/usr/bin/mktemp -d /private/var/run/status-fan.XXXXXXXX)
-            trap '/bin/rm -f \"$d/FanProbe\"; /bin/rmdir \"$d\"' EXIT
-            /usr/bin/install -m 500 " & src & " \"$d/FanProbe\"
-            test \"$(/usr/bin/openssl dgst -sha256 < \"$d/FanProbe\")\" = \#(digest)
-            if ! \"$d/FanProbe\" --guard \#(id.uuidString) \#(thresholds.0) \#(thresholds.1); then
-              \"$d/FanProbe\" --recover \#(id.uuidString)
-            fi"
-              with timeout of 180 seconds
-                return do shell script cmd with administrator privileges
-              end timeout
-            end run
-            """#
-            return execute("/usr/bin/osascript", ["-e", script, path]).contains("verified automatic mode")
+        private func finish(_ confirmed: Bool) {
+            result.withLock {
+                guard $0 == nil else { return }
+                $0 = confirmed
+                client.stop()
+                done.signal()
+            }
         }
 
-        private func execute(_ file: String, _ arguments: [String]) -> String {
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: file)
-            process.arguments = arguments
-            let pipe = Pipe()
-            process.standardOutput = pipe
-            do { try process.run() } catch { return "" }
-            let result = pipe.fileHandleForReading.readDataToEndOfFile()
-            process.waitUntilExit()
-            guard process.terminationStatus == 0 else { return "" }
-            return String(data: result, encoding: .utf8) ?? ""
+        /// Called off the main actor. UI rendering can never delay a renewal.
+        func run(low: Int, high: Int, update: @Sendable (FanSnapshot) -> Void) -> Bool {
+            guard let requirement = try? FanIdentity.requirement(for: FanIdentity.helper) else { return false }
+            let connection = NSXPCConnection(machServiceName: FanIdentity.helper, options: .privileged)
+            connection.setCodeSigningRequirement(requirement)
+            connection.remoteObjectInterface = NSXPCInterface(with: FanService.self)
+            connection.interruptionHandler = { [weak self] in self?.finish(false) }
+            connection.invalidationHandler = { [weak self] in self?.finish(false) }
+            connection.resume()
+            defer { connection.invalidate() }
+            let proxy = connection.remoteObjectProxyWithErrorHandler { [weak self] _ in self?.finish(false) }
+            guard let service = proxy as? FanService else { return false }
+            service.run(low: low, high: high, channel: endpoint) { [weak self] ok in self?.finish(ok) }
+            while let sample = try? client.receiveSample(), (try? client.renew()) != nil {
+                update(sample)
+            }
+            stop()
+            guard done.wait(timeout: .now() + 7) == .success else { return false }
+            return result.withLock { $0 == true }
         }
     }
 #endif

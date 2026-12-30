@@ -1,0 +1,56 @@
+@testable import FanLink
+@testable import FanProbe
+import XCTest
+
+final class ServiceTests: XCTestCase {
+    func testServiceRestartsOnlyRecoverAValidMarker() throws {
+        let path = NSTemporaryDirectory() + UUID().uuidString
+        defer { unlink(path) }
+        var attempts = 0
+        try SessionLock.withNew(path: path) { try SessionLock.arm($0, id: UUID()) }
+        try SessionLock.recover(path: path, id: nil) { attempts += 1 }
+        try SessionLock.recover(path: path, id: nil) { attempts += 1 }
+        XCTAssertEqual(attempts, 1)
+        try SessionLock.withNew(path: path) { fd in
+            XCTAssertEqual(write(fd, "bad", 3), 3)
+        }
+        XCTAssertThrowsError(try SessionLock.recover(path: path, id: nil) { attempts += 1 }) { error in
+            XCTAssertTrue(error is SessionLock.InvalidMarker)
+        }
+        XCTAssertThrowsError(try SessionLock.withNew(path: path) { _ in XCTFail("Unsafe start") })
+        XCTAssertEqual(attempts, 1)
+    }
+
+    func testServiceRejectsOverlappingWorkers() {
+        let gate = SessionGate()
+        XCTAssertTrue(gate.begin())
+        XCTAssertFalse(gate.begin())
+        gate.end()
+        XCTAssertTrue(gate.begin())
+        gate.end()
+    }
+
+    func testUnsignedClientsFailClosed() {
+        XCTAssertThrowsError(try FanIdentity.requirement(for: FanIdentity.app, team: nil))
+        XCTAssertThrowsError(try FanIdentity.requirement(for: FanIdentity.app, team: "bad"))
+        let value = try? FanIdentity.requirement(for: FanIdentity.app, team: "ABCDEFGHIJ")
+        XCTAssertTrue(value?.contains("ABCDEFGHIJ") == true)
+        XCTAssertTrue(value?.contains(FanIdentity.app) == true)
+    }
+}
+
+extension ServiceTests {
+    func testNeverSpawnFromWritableBuildDirectory() {
+        XCTAssertThrowsError(try workerExecutable(at: CommandLine.arguments[0]))
+        XCTAssertThrowsError(try workerExecutable(at: "/tmp/FanProbe"))
+        XCTAssertThrowsError(try workerExecutable(at: "/Applications/../tmp/FanProbe"))
+    }
+}
+
+extension ServiceTests {
+    func testInstallPathDoesNotRewriteExistingPrivateDirectories() {
+        XCTAssertTrue(isCanonicalPath("/private/var/run"))
+        XCTAssertFalse(isCanonicalPath("/private/var/../tmp"))
+        XCTAssertFalse(isCanonicalPath("/Applications//FanProbe"))
+    }
+}

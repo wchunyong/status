@@ -39,10 +39,8 @@ final class MonitorTests: XCTestCase {
 
 extension MonitorTests {
     func testClientLossEndsSession() throws {
-        let id = UUID()
-        let listener = try FanLink(listen: id)
-        let worker = try FanLink(connect: id)
-        let client = try listener.acceptClient(uid: getuid())
+        let (client, endpoint) = try FanLink.pair()
+        let worker = try FanLink(channel: endpoint)
         try worker.sendSample(mean: 53.25, rpm: 1748, target: 1750)
         let sample = try client.receiveSample()
         XCTAssertEqual(sample.mean, 53.25)
@@ -56,12 +54,16 @@ extension MonitorTests {
 }
 
 extension MonitorTests {
-    func testSocketUnlinkedBeforeClientCanCrash() throws {
-        let id = UUID()
-        let server = try FanLink(listen: id)
-        let peer = try FanLink(connect: id)
-        let client = try server.acceptClient(uid: getuid())
-        XCTAssertFalse(FileManager.default.fileExists(atPath: "/private/tmp/status-fan-" + id.uuidString))
+    func testAnonymousEndpointHasNoFilesystemAddress() throws {
+        let (client, endpoint) = try FanLink.pair()
+        let peer = try FanLink(channel: endpoint)
+        var address = sockaddr_un()
+        var length = socklen_t(MemoryLayout<sockaddr_un>.size)
+        let result = withUnsafeMutablePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(endpoint.fileDescriptor, $0, &length) }
+        }
+        XCTAssertEqual(result, 0)
+        XCTAssertEqual(address.sun_path.0, 0)
         try client.renew()
         try peer.expectRenewal()
     }

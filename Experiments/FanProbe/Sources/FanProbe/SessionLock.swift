@@ -1,10 +1,11 @@
 import Darwin
+import FanLink
 import Foundation
 
-/// The guard and worker share one locked file description. Only the session
-/// that armed the fan can clean it up if both processes die before disarming.
+/// The worker owns this lock until it exits. A recovering supervisor must acquire it first.
 enum SessionLock {
-    static let path = "/private/var/run/status-fan-lab.lock"
+    struct InvalidMarker: Error {}
+    static let path = "/private/var/run/com.wchunyong.status.fanlab.lock"
 
     static func withNew(path: String = path, _ body: (Int32) throws -> Void) throws {
         try withLock(path, recovering: false) { fd, marker in
@@ -13,10 +14,11 @@ enum SessionLock {
         }
     }
 
-    static func recover(path: String = path, id: UUID, restore: () throws -> Void) throws {
+    static func recover(path: String = path, id: UUID?, restore: () throws -> Void) throws {
         try withLock(path, recovering: true) { fd, marker in
             guard !marker.isEmpty else { return }
-            guard marker == Array(id.uuidString.utf8) else { throw ProbeError("Different session") }
+            guard let text = String(bytes: marker, encoding: .utf8), let stored = UUID(uuidString: text),
+                  id == nil || id == stored else { throw InvalidMarker() }
             try restore()
             try clear(fd)
         }
@@ -46,7 +48,7 @@ enum SessionLock {
             defer { close(fd) }
             var info = stat()
             guard fstat(fd, &info) == 0, info.st_uid == geteuid(), info.st_nlink == 1,
-                  info.st_mode & S_IFMT == S_IFREG, info.st_mode & 0o077 == 0 else { throw ProbeError("Unsafe lock") }
+                  info.st_mode & S_IFMT == S_IFREG, info.st_mode & 0o077 == 0 else { throw InvalidMarker() }
             defer {
                 if fstat(fd, &info) == 0, info.st_size == 0 { unlink(path) }
             }
@@ -55,14 +57,5 @@ enum SessionLock {
             guard count >= 0 else { throw ProbeError("Cannot read marker") }
             return try body(fd, Array(data.prefix(count)))
         }
-    }
-
-    static func validateWorker() throws {
-        var file = stat()
-        var expected = stat()
-        guard fstat(STDIN_FILENO, &file) == 0, lstat(path, &expected) == 0,
-              file.st_dev == expected.st_dev, file.st_ino == expected.st_ino,
-              file.st_mode & S_IFMT == S_IFREG, file.st_uid == 0, file.st_size == 0
-        else { throw ProbeError("Missing guard lock") }
     }
 }

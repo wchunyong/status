@@ -13,66 +13,33 @@ public final class FanLink: Sendable {
     public enum Failure: Error { case disconnected }
     private let fd: Int32
     private static let size = MemoryLayout<FanSnapshot>.size
-    private let boundPath: String?
+    private let channel: FileHandle
 
-    private init(fd: Int32, path: String? = nil) {
-        self.fd = fd
-        boundPath = path
+    public init(channel: FileHandle) throws {
+        let fd = channel.fileDescriptor
+        var addr = sockaddr()
+        var size = socklen_t(MemoryLayout<sockaddr>.size)
         var on: Int32 = 1
-        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout.size(ofValue: on)))
+        guard getpeername(fd, &addr, &size) == 0, addr.sa_family == AF_UNIX,
+              setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout.size(ofValue: on))) == 0
+        else { throw Failure.disconnected }
+        self.channel = channel
+        self.fd = fd
         _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
     }
 
-    public convenience init(listen id: UUID) throws {
-        try self.init(id, server: true)
-    }
-
-    public convenience init(connect id: UUID) throws {
-        try self.init(id, server: false)
-    }
-
-    private convenience init(_ id: UUID, server: Bool) throws {
-        let path = "/private/tmp/status-fan-" + id.uuidString
-        var address = sockaddr_un()
-        address.sun_family = sa_family_t(AF_UNIX)
-        let size = socklen_t(MemoryLayout<sockaddr_un>.size)
-        address.sun_len = UInt8(size)
-        withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: path.utf8) }
-        let sock = socket(AF_UNIX, SOCK_STREAM, 0)
-        guard sock >= 0 else { throw Failure.disconnected }
-        let result = withUnsafePointer(to: &address) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                server ? Darwin.bind(sock, $0, size) : Darwin.connect(sock, $0, size)
-            }
-        }
-        guard result == 0 else {
-            close(sock)
-            throw Failure.disconnected
-        }
-        self.init(fd: sock, path: server ? path : nil)
-        if server, chmod(path, 0o600) != 0 || Darwin.listen(sock, 1) != 0 { throw Failure.disconnected }
-    }
-
-    deinit {
-        close(fd)
-        if let boundPath { unlink(boundPath) }
+    /// XPC transfers one endpoint. No pathname, listener or connect race.
+    public static func pair() throws -> (FanLink, FileHandle) {
+        var sockets: [Int32] = [-1, -1]
+        guard socketpair(AF_UNIX, SOCK_STREAM, 0, &sockets) == 0 else { throw Failure.disconnected }
+        let client = FileHandle(fileDescriptor: sockets[0], closeOnDealloc: true)
+        let worker = FileHandle(fileDescriptor: sockets[1], closeOnDealloc: true)
+        _ = fcntl(sockets[1], F_SETFD, FD_CLOEXEC)
+        return try (FanLink(channel: client), worker)
     }
 
     public func stop() {
         shutdown(fd, SHUT_RDWR)
-    }
-
-    public func acceptClient(uid: uid_t = 0) throws -> FanLink {
-        try ready(90000)
-        let peer = accept(fd, nil, nil)
-        guard peer >= 0 else { throw Failure.disconnected }
-        let connection = FanLink(fd: peer)
-        var user: uid_t = 0
-        var group: gid_t = 0
-        guard getpeereid(peer, &user, &group) == 0, user == uid else { throw Failure.disconnected }
-        // The connected stream survives unlink, including a later SIGKILL of Status.
-        if let boundPath, unlink(boundPath) != 0 { throw Failure.disconnected }
-        return connection
     }
 
     private func ready(_ ms: Int32) throws {

@@ -5,7 +5,7 @@ let package = Package(
     name: "FanProbe",
     platforms: [.macOS(.v14)],
     targets: [
-        .target(name: "FanLink"),
+        .target(name: "FanLink", swiftSettings: [.define("FAN_HELPER")]),
         .executableTarget(name: "FanProbe", dependencies: ["FanLink"]),
         .testTarget(name: "FanProbeTests", dependencies: ["FanProbe", "FanLink"]),
     ]
