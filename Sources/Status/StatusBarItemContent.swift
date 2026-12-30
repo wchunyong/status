@@ -34,7 +34,7 @@ struct StatusBarItemContent: Equatable {
     init(sample: Sample?, settings: StatusSettings, fan: FanReading? = nil) {
         let small = settings.compactMode
         compact = small
-        let percentWidth: CGFloat = small ? 26 : 30
+        let percentWidth: CGFloat = small ? 24 : 28
         columns = settings.visibleItems(includingFan: fan != nil).map { item in
             switch item {
             case .network:
@@ -44,7 +44,7 @@ struct StatusBarItemContent: Equatable {
                 let arrows = settings.showNetworkArrows
                 // 按常用读数给网速和百分比列留同样的左右余量，关闭箭头时收回占位。
                 let bits = settings.networkUnit == .kbps || settings.networkUnit == .mbps
-                let rateWidth: CGFloat = small ? (bits ? 35 : 32) : (bits ? 40 : 36)
+                let rateWidth: CGFloat = small ? (bits ? 35 : 32) : (bits ? 40 : 37)
                 let width = rateWidth + (arrows ? 12 : 0)
                 return Column(top: arrows ? "↑ " + up : up.trimmingCharacters(in: .whitespaces),
                               bottom: arrows ? "↓ " + down : down.trimmingCharacters(in: .whitespaces),
@@ -64,7 +64,7 @@ struct StatusBarItemContent: Equatable {
                               bottom: "CPU", width: percentWidth, isNetwork: false)
             case .fan:
                 let reading = fan ?? .unavailable
-                return Column(top: reading.temperature, bottom: reading.speed, width: small ? 41 : 48,
+                return Column(top: reading.temperature, bottom: reading.speed, width: small ? 45 : 51,
                               isNetwork: false, isFan: true)
             }
         }
@@ -87,14 +87,8 @@ struct StatusBarItemContent: Equatable {
         return NSSize(width: max(1, width), height: 20)
     }
 
-    /// CPU、内存和风扇共用上下排样式，网速两行保留同一字号。
-    func fonts(for column: Column) -> (top: NSFont, bottom: NSFont) {
-        if column.isNetwork {
-            let rate = NSFont.monospacedDigitSystemFont(ofSize: compact ? 7.5 : 8.5, weight: .medium)
-            return (rate, rate)
-        }
-        return (.monospacedDigitSystemFont(ofSize: compact ? 8 : 9.5, weight: .semibold),
-                .monospacedDigitSystemFont(ofSize: compact ? 6.5 : 7.5, weight: .semibold))
+    var font: NSFont {
+        .monospacedDigitSystemFont(ofSize: compact ? 7.5 : 8.5, weight: .semibold)
     }
 
     /// 标准按钮使用黑色透明模板，系统负责高亮和深浅色适配。
@@ -112,11 +106,11 @@ struct StatusBarItemContent: Equatable {
         let graphics = context.cgContext
         graphics.scaleBy(x: 2, y: 2)
         graphics.clear(CGRect(origin: .zero, size: size))
+        let rowFont = font
         var x: CGFloat = 0
         for column in columns {
-            let font = fonts(for: column)
-            let top = Row(column.top, font: font.top)
-            let bottom = Row(column.bottom, font: font.bottom)
+            let top = Row(column.top, font: rowFont)
+            let bottom = Row(column.bottom, font: rowFont)
             // 网速两行作为一组居中，使箭头共用左边界。其他指标逐行居中。
             let groupWidth = column.isNetwork ? max(top.width, bottom.width) : nil
             top.draw(in: graphics, at: CGPoint(x: x, y: 14.5), width: column.width, groupWidth: groupWidth)

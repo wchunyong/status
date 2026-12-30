@@ -92,26 +92,42 @@ final class MenuSpacingTests: XCTestCase {
 
 extension MenuSpacingTests {
     @MainActor
-    func testFanAndMemoryMatchCPUFontsWithoutScaling() {
+    func testAllColumnsUseSameFontAndFitCommonReadings() {
         for compact in [false, true] {
             var settings = StatusSettings()
             settings.compactMode = compact
             settings.memoryFormat = .percent
-            settings.itemOrder = [.cpu, .memory, .network]
-            settings.hiddenItems = [.network]
-            let bar = content(settings, fan: FanReading(mean: 52, rpm: 6000))
-            XCTAssertEqual(bar.columns.map(\.bottom), ["CPU", "MEM", "6000 RPM"])
-            let value = NSFont.monospacedDigitSystemFont(ofSize: compact ? 8 : 9.5, weight: .semibold)
-            let label = NSFont.monospacedDigitSystemFont(ofSize: compact ? 6.5 : 7.5, weight: .semibold)
+            let bar = content(settings, cpu: 1, fan: FanReading(mean: 52, rpm: 6000))
+            XCTAssertEqual(bar.columns.count, 4)
+            let expected = NSFont.monospacedDigitSystemFont(ofSize: compact ? 7.5 : 8.5, weight: .semibold)
+            XCTAssertEqual(bar.font, expected)
             for column in bar.columns {
-                let fonts = bar.fonts(for: column)
-                XCTAssertEqual(fonts.top, value, column.top)
-                XCTAssertEqual(fonts.bottom, label, column.bottom)
-                for (text, font) in [(column.top, fonts.top), (column.bottom, fonts.bottom)] {
-                    let width = (text as NSString).size(withAttributes: [.font: font]).width
-                    XCTAssertLessThanOrEqual(width, column.width)
+                for text in [column.top, column.bottom] {
+                    let width = (text as NSString).size(withAttributes: [.font: bar.font]).width
+                    XCTAssertLessThanOrEqual(width, column.width, text)
                 }
             }
+        }
+    }
+
+    @MainActor
+    func testFanBetweenNetworkAndCPU() throws {
+        var settings = StatusSettings()
+        settings.memoryFormat = .percent
+        settings.itemOrder = [.network, .cpu, .memory]
+        settings.move(.fan, by: -1, includingFan: true)
+        settings.move(.fan, by: -1, includingFan: true)
+        for compact in [false, true] {
+            settings.compactMode = compact
+            let bar = content(settings, fan: FanReading(mean: 52, rpm: 1001))
+            XCTAssertTrue(bar.columns[1].isFan)
+            let distances = try gaps(bar)
+            print("Middle fan gaps (pt):", distances)
+            XCTAssertEqual(distances.count, 3)
+            XCTAssertEqual(distances.first ?? 0, distances.last ?? 0, accuracy: 1)
+            let slower = content(settings, cpu: 0.08, fan: FanReading(mean: 48, rpm: 949))
+            XCTAssertEqual(bar.columns.map(\.width), slower.columns.map(\.width))
+            XCTAssertLessThanOrEqual(bar.imageSize.width, compact ? 152 : 177)
         }
     }
 }
