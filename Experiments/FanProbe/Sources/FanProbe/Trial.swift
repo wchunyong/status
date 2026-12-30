@@ -45,7 +45,7 @@ struct Trial {
         var reading = initial
         var requested: Float = 0
         var confirmations = 0
-        for index in 0 ..< (useCurve ? 16 : 12) {
+        for index in 0 ..< (useCurve ? 30 : 12) {
             let next = useCurve ? min(2500, max(1350, reading.curve)) : 2000
             if index == 0 || (index % 6 == 0 && abs(next - requested) >= 100) {
                 try fan.setTarget(next)

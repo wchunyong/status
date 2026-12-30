@@ -54,7 +54,7 @@ func run() throws {
         guard sysctlbyname("hw.model", &model, &length, nil, 0) == 0,
               String(bytes: model.prefix(while: { $0 != 0 }).map { UInt8(bitPattern: $0) }, encoding: .utf8) == "Mac16,10",
               ProcessInfo.processInfo.thermalState == .nominal else { throw ProbeError("Host check failed") }
-        // 避免短促的终端断开中断自动交还。每段最长取样 8 秒，外层控制器仍负责兜底。
+        // 避免短促的终端断开中断自动交还。每段最长取样 15 秒，外层控制器仍负责兜底。
         for code in [SIGINT, SIGHUP, SIGTERM, SIGPIPE] {
             signal(code, SIG_IGN)
         }
@@ -75,7 +75,7 @@ func run() throws {
         if args != ["--pulse"] {
             print("Start bounded temperature curve")
             _ = try trial.run(useCurve: true)
-            print("Verified curve response and handback")
+            print("Verified final curve setpoint and handback")
         }
         return
     }

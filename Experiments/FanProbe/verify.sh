@@ -25,7 +25,7 @@ evidence="$PWD/build/QA/FanProbe"
 mkdir -p "$evidence"
 log="$(mktemp "$evidence/trial.XXXXXXXX")"
 echo "测试记录：$log"
-echo "将临时退出 Macs Fan Control，测试 2000 RPM 和 8 秒限幅温控，然后恢复原预设。"
+echo "将临时退出 Macs Fan Control，测试 2000 RPM 和 15 秒限幅温控，然后恢复原预设。"
 /usr/bin/sudo -v
 restore() {
   trap - EXIT

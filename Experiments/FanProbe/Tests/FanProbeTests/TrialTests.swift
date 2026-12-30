@@ -61,6 +61,20 @@ final class TrialTests: XCTestCase {
         XCTAssertTrue(fan.writes.isEmpty)
     }
 
+    func testCurveTracksCoolingAfterShortLoad() throws {
+        let fan = FakeFan()
+        var ticks = 0
+        let trial = Trial(fan: fan) {
+            ticks += 1
+            if ticks == 4 { fan.curve = 3000 }
+            if ticks == 10 { fan.curve = 2450 }
+            if ticks == 17 { fan.curve = 1500 }
+        }
+        XCTAssertTrue(try trial.run(useCurve: true))
+        XCTAssertEqual(fan.writes, [1650, 2500, 1500])
+        XCTAssertFalse(fan.manual)
+    }
+
     func testBoundedCurve() throws {
         let fan = FakeFan()
         let trial = Trial(fan: fan) { fan.curve = 1850 }
