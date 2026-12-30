@@ -81,12 +81,20 @@ final class FanDaemon: NSObject, NSXPCListenerDelegate, FanService, Sendable {
 
     func run(low: Int, high: Int, channel: FileHandle, reply: @escaping @Sendable (Bool) -> Void) {
         guard let link = try? FanLink(channel: channel), gate.begin(link) else { return reply(false) }
+        #if FAN_QUALIFICATION
+            Logger(subsystem: FanIdentity.helper, category: "session")
+                .notice("Relative launch argument: \(!CommandLine.arguments[0].hasPrefix("/"), privacy: .public)")
+        #endif
         DispatchQueue.global(qos: .utility).async { [self] in
             let id = UUID()
             do {
                 try runWorker(id: id, link: link, low: low, high: high)
                 reply(true)
             } catch {
+                #if FAN_QUALIFICATION
+                    Logger(subsystem: FanIdentity.helper, category: "session")
+                        .error("Session stopped: \(String(describing: error), privacy: .public)")
+                #endif
                 FileHandle.standardError.write(Data("\(error)\n".utf8))
                 do {
                     try restorePending(id)

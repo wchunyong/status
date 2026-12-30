@@ -55,3 +55,12 @@ extension ServiceTests {
         XCTAssertFalse(isCanonicalPath("/Applications//FanProbe"))
     }
 }
+
+extension ServiceTests {
+    func testServiceUsesKernelExecutablePathEvenWithRelativeBundleProgram() throws {
+        let path = try serviceExecutablePath()
+        XCTAssertTrue(isCanonicalPath(path))
+        XCTAssertTrue(FileManager.default.isExecutableFile(atPath: path))
+        XCTAssertThrowsError(try watchExecutable(at: "Contents/MacOS/FanProbe"))
+    }
+}

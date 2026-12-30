@@ -17,6 +17,17 @@ func restorePending(_ id: UUID?) throws {
     }
 }
 
+/// A launchd BundleProgram can supply a relative argv[0]. Locate the actual
+/// running image before validating both protected paths and the watch signature.
+func serviceExecutablePath() throws -> String {
+    var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
+    let length = proc_pidpath(getpid(), &buffer, UInt32(buffer.count))
+    guard length > 0, length < buffer.count, let path = String(validatingCString: buffer) else {
+        throw ProbeError("Missing service executable")
+    }
+    return path
+}
+
 func watchExecutable(at path: String) throws -> URL {
     let service = try protectedHelper(at: path)
     let watch = service.deletingLastPathComponent().appendingPathComponent("FanWatch")
@@ -35,7 +46,7 @@ func watchExecutable(at path: String) throws -> URL {
 func withWatch<T>(_ body: (FanLink) throws -> T) throws -> T {
     let (peer, endpoint) = try FanLink.pair()
     let child = Process()
-    child.executableURL = try watchExecutable(at: CommandLine.arguments[0])
+    child.executableURL = try watchExecutable(at: serviceExecutablePath())
     child.standardInput = endpoint
     child.arguments = [String(getpid())]
     let exited = DispatchSemaphore(value: 0)
