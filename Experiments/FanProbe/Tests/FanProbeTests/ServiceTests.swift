@@ -1,6 +1,7 @@
 @testable import FanLink
 @testable import FanProbe
 import XCTest
+import XPC
 
 final class ServiceTests: XCTestCase {
     func testServiceRestartsOnlyRecoverAValidMarker() throws {
@@ -62,5 +63,24 @@ extension ServiceTests {
         XCTAssertTrue(isCanonicalPath(path))
         XCTAssertTrue(FileManager.default.isExecutableFile(atPath: path))
         XCTAssertThrowsError(try watchExecutable(at: "Contents/MacOS/FanProbe"))
+    }
+}
+
+extension ServiceTests {
+    func testFanRequestRequiresValidNumbersAndAttachedSocket() throws {
+        let (client, endpoint) = try FanLink.pair()
+        let request = FanRequest.message(low: 49, high: 90, fixedRPM: 1750, channel: endpoint)
+        XCTAssertFalse(FanIdentity.accepts(request, requirement: "identifier \"local.fake\""))
+        XCTAssertFalse(FanIdentity.accepts(request, requirement: ""))
+        let decoded = try XCTUnwrap(FanRequest(request))
+        XCTAssertEqual(decoded.fixedRPM, 1750)
+        try client.renew()
+        try decoded.link.expectRenewal()
+        XCTAssertNil(FanRequest(xpc_dictionary_create_empty()))
+        xpc_dictionary_set_int64(request, "rpm", Int64.max)
+        XCTAssertNil(FanRequest(request))
+        xpc_dictionary_set_int64(request, "rpm", 0)
+        xpc_dictionary_set_string(request, "low", "49")
+        XCTAssertNil(FanRequest(request))
     }
 }

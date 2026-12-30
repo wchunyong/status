@@ -2,7 +2,7 @@ import AppKit
 import CoreText
 import StatusCore
 
-struct FanReading: Equatable {
+struct FanReading: Codable, Equatable {
     static let unavailable = FanReading(mean: nil, rpm: nil)
     let mean: Float?
     let rpm: Float?

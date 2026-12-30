@@ -252,3 +252,25 @@ extension DisplayTests {
         }
     }
 #endif
+
+extension DisplayTests {
+    @MainActor
+    func testSettingsChannelDeliversOnlyWhileConnected() async throws {
+        let (parent, endpoint) = try SettingsChannel.pair()
+        let child = try SettingsChannel(endpoint)
+        var messages = 0
+        var closed = false
+        child.listen { message in
+            if case .front = message { messages += 1 }
+        } disconnected: { closed = true }
+        XCTAssertTrue(parent.send(.front))
+        XCTAssertTrue(parent.send(.front))
+        parent.close()
+        for _ in 0 ..< 50 where !closed {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(messages, 2)
+        XCTAssertTrue(closed)
+        XCTAssertFalse(child.send(.front))
+    }
+}

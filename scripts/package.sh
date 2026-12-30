@@ -13,8 +13,8 @@ echo "▶ swift build -c release"
 case "${1:-}" in
   --fan)
     [[ $# == 1 ]] || exit 2
-    VERSION="0.1.6"
-    BUILD=8
+    VERSION="0.1.7"
+    BUILD=9
     FLAGS=(-c release -Xswiftc -DFAN_LOCAL_STATUS)
     STATUS_FAN_LAB=1 swift build "${FLAGS[@]}" --scratch-path .build/status-local --product Status
     swift build "${FLAGS[@]}" --package-path Experiments/FanProbe --scratch-path .build/fan-probe-local
@@ -99,6 +99,17 @@ if [[ -z "$IDENTITY" ]]; then
   fi
 fi
 echo "▶ codesign (仅供本机使用)"
+# A separate identity keeps activation and login-item ownership unambiguous.
+settings="$APP/Contents/Helpers/StatusSettings.app"
+mkdir -p "$settings/Contents/MacOS" "$settings/Contents/Resources"
+cp "$BINARY" "$settings/Contents/MacOS/StatusSettings"
+cp "$APP/Contents/Info.plist" "$settings/Contents/Info.plist"
+plutil -replace CFBundleExecutable -string StatusSettings "$settings/Contents/Info.plist"
+plutil -replace CFBundleIdentifier -string "$BUNDLE_ID.settings" "$settings/Contents/Info.plist"
+plutil -replace CFBundleDisplayName -string "Status 设置" "$settings/Contents/Info.plist"
+plutil -replace CFBundleName -string StatusSettings "$settings/Contents/Info.plist"
+if [[ -f "$ICON" ]]; then cp "$ICON" "$settings/Contents/Resources/Status.icns"; fi
+codesign --force --options runtime --sign "$IDENTITY" --timestamp=none "$settings"
 if [[ "${1:-}" == --fan ]]; then
   [[ "$IDENTITY" != "-" ]] || { echo "温控包需要 Apple 开发者签名" >&2; exit 1; }
   label="$BUNDLE_ID.helper"

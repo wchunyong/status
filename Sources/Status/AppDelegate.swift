@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let monitorModel = MonitorModel()
     private var sampler: Sampler?
     private var statusBar: StatusBarManager?
+    private var settingsProcess: SettingsProcess?
     private var settingsWindowController: SettingsWindowController?
     private var refreshIntervalObserver: AnyCancellable?
 
@@ -22,7 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let bar = StatusBarManager(settingsModel: settingsModel, monitorModel: monitorModel)
         bar.onOpenSettings = { [weak self] in self?.showSettings() }
         bar.onQuit = { NSApplication.shared.terminate(nil) }
-        bar.settingsOpen = { [weak self] in self?.settingsWindowController != nil }
+        bar.settingsOpen = { [weak self] in self?.settingsWindowController != nil || self?.settingsProcess != nil }
         statusBar = bar
 
         // @Published 订阅立即发送当前间隔，首次启动也只走这里。
@@ -78,6 +79,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             stopFan()
         #endif
         sampler?.stop()
+        settingsProcess?.close()
         statusBar?.shutdown()
         refreshIntervalObserver?.cancel()
         NSWorkspace.shared.notificationCenter.removeObserver(self)
@@ -96,6 +98,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func showSettings() {
+        statusBar?.closePopover()
+        if settingsProcess?.show() == true { return }
+        settingsProcess?.close()
+        settingsProcess = nil
+        if settingsWindowController == nil, let session = try? SettingsProcess(model: settingsModel) {
+            settingsProcess = session
+            session.onClose = { [weak self, weak session] in
+                if self?.settingsProcess === session { self?.settingsProcess = nil }
+            }
+            return
+        }
+        // Keep a working settings window if macOS refuses to launch a subprocess.
         if settingsWindowController == nil {
             let controller = SettingsWindowController(settingsModel: settingsModel)
             controller.onClose = { [weak self] in
@@ -103,7 +117,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             settingsWindowController = controller
         }
-        statusBar?.closePopover()
         settingsWindowController?.show()
     }
 }

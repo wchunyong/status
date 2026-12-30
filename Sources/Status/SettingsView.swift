@@ -75,9 +75,13 @@ final class SettingsView: SettingsPane {
         bind(tabs) { [weak self] sender in
             guard Page.allCases.indices.contains(sender.selectedSegment) else { return }
             self?.page = Page.allCases[sender.selectedSegment]
+            if self?.page == .general { model.refreshLoginItem() }
             self?.showPage()
         }
         place(tabs, 24, 18, 452, 34)
+        model.onLoginChanged = { [weak self] in
+            if self?.page == .general { self?.showPage() }
+        }
         showPage()
         NotificationCenter.default.addObserver(self, selector: #selector(activated),
                                                name: NSApplication.didBecomeActiveNotification, object: nil)
@@ -95,18 +99,21 @@ final class SettingsView: SettingsPane {
             if old != (model.loginItemMessage, model.value.launchAtLogin) { showPage() }
         }
         #if FAN_LAB
-            if page == .fan { FanLabModel.shared.refreshIfChanged() }
+            if page == .fan { model.fanPanel.send(.refresh) }
         #endif
     }
 
     private func showPage() {
+        #if FAN_LAB
+            if pane is FanLabView, page != .fan { model.fanPanel.send(.hide) }
+        #endif
         pane?.removeFromSuperview()
         let content: SettingsPane
         switch page {
         #if FAN_LAB
             case .fan:
-                FanLabModel.shared.refresh()
-                content = FanLabView(model: .shared)
+                model.fanPanel.send(.show)
+                content = FanLabView(panel: model.fanPanel)
         #endif
         default:
             let form = PreferencesPane()
@@ -126,7 +133,6 @@ private final class PreferencesPane: SettingsPane {
     func configure(_ page: SettingsView.Page, _ model: SettingsModel) {
         switch page {
         case .general:
-            model.refreshLoginItem()
             picker("刷新间隔", model.value.refreshIntervalSeconds, [("1 秒", 1.0), ("2 秒", 2.0), ("5 秒", 5.0)]) {
                 model.value.refreshIntervalSeconds = $0
             }

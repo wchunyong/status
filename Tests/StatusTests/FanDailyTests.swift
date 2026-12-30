@@ -178,3 +178,26 @@
         }
     }
 #endif
+
+#if FAN_LAB
+    extension FanDailyTests {
+        @MainActor
+        func testWindowSnapshotAndCommandsCannotEnableControlByEditing() throws {
+            let model = FanLabModel()
+            model.apply(FanSample(mode: 0, rpm: 1000, target: 1000, mean: 52, peak: 54))
+            let original = model.draft
+            model.perform(.mode(.fixed))
+            model.perform(.speed(2250))
+            XCTAssertEqual(model.draft, original)
+            let state = FanPanelState(model)
+            let data = try JSONEncoder().encode(SettingsMessage.update(state))
+            guard case let .update(copy) = try JSONDecoder().decode(SettingsMessage.self, from: data) else {
+                return XCTFail("Missing state")
+            }
+            XCTAssertEqual(state, copy)
+            XCTAssertFalse(copy.canEdit)
+            XCTAssertFalse(copy.controlOn)
+            XCTAssertEqual(copy.reading.speed, "1000 RPM")
+        }
+    }
+#endif

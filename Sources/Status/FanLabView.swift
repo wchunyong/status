@@ -49,7 +49,11 @@
     }
 
     final class FanLabView: SettingsPane {
-        private let model: FanLabModel
+        private let panel: FanPanel
+        private var model: FanPanelState {
+            panel.state
+        }
+
         private let temperature = NSTextField(labelWithString: "")
         private let speed = NSTextField(labelWithString: "")
         private let control = NSSwitch()
@@ -62,8 +66,12 @@
         private let approve = NSButton(title: "前往批准", target: nil, action: nil)
         private var changes: AnyCancellable?
 
-        init(model: FanLabModel) {
-            self.model = model
+        convenience init(model: FanLabModel) {
+            self.init(panel: FanPanel(model: model))
+        }
+
+        init(panel: FanPanel) {
+            self.panel = panel
             super.init(frame: NSRect(x: 0, y: 0, width: 500, height: 324))
             metric(temperature, "thermometer.medium", "CPU 均温", .systemOrange, 24)
             metric(speed, "fan.fill", "实际转速", .systemBlue, 256)
@@ -75,26 +83,22 @@
             service.contentTintColor = .secondaryLabelColor
             place(service, 432, 136, 32, 32)
             control.setAccessibilityLabel("风扇控制")
-            bind(control) { [weak self] sender in
-                model.setControl(sender.state == .on)
-                self?.sync()
-            }
+            bind(control) { sender in panel.send(.control(sender.state == .on)) }
             place(control, 42, 139, 54, 26)
             let title = NSTextField(labelWithString: "风扇控制")
             title.font = .boldSystemFont(ofSize: 13)
             place(title, 108, 142, 180, 22)
             bind(picker) { [weak self] sender in
                 guard let self, modes.indices.contains(sender.selectedSegment) else { return }
-                model.edit { $0.mode = self.modes[sender.selectedSegment] }
-                sync()
+                panel.send(.mode(modes[sender.selectedSegment]))
             }
             place(picker, 40, 182, 420, 34)
             setupSlider()
             notice.textColor = .secondaryLabelColor
             notice.font = .systemFont(ofSize: 12)
             bind(approve) { _ in SMAppService.openSystemSettingsLoginItems() }
-            sync()
-            changes = model.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.sync() }
+            sync(panel.state)
+            changes = panel.$state.dropFirst().sink { [weak self] in self?.sync($0) }
         }
 
         @available(*, unavailable)
@@ -168,11 +172,13 @@
         }
 
         private func submit(_ value: Int) {
-            if model.canEdit, model.preferredMode == .fixed { model.edit { $0.rpm = value } }
-            sync()
+            if model.canEdit, model.preferredMode == .fixed {
+                preview(value)
+                panel.send(.speed(value))
+            }
         }
 
-        private func sync() {
+        private func sync(_ model: FanPanelState) {
             let degrees = model.reading.mean.map { String(format: "%.1f °C", $0) } ?? "— °C"
             update(temperature, degrees)
             update(speed, model.reading.speed)
@@ -189,9 +195,9 @@
             }
             rpm.textColor = model.canEdit ? .labelColor : .disabledControlTextColor
             if !slider.dragging {
-                if slider.doubleValue != Double(model.draft.rpm) { slider.integerValue = model.draft.rpm }
-                stepper.integerValue = model.draft.rpm
-                preview(model.draft.rpm)
+                if slider.doubleValue != Double(model.rpm) { slider.integerValue = model.rpm }
+                stepper.integerValue = model.rpm
+                preview(model.rpm)
             }
             let height: CGFloat = fixed ? 154 : 110
             if card.height != height {
@@ -215,7 +221,7 @@
         }
 
         @objc private func configure() {
-            model.configure()
+            panel.send(.configure)
         }
 
         @objc private func openSettings() {

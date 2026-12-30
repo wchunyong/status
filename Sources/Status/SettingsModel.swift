@@ -11,6 +11,12 @@ import StatusCore
 @MainActor
 final class SettingsModel: ObservableObject {
     @Published var value: StatusSettings
+    #if FAN_LAB
+        lazy var fanPanel = FanPanel(model: .shared)
+    #endif
+    private let remote: SettingsChannel?
+    private let remoteCanManage: Bool
+    var onLoginChanged: (() -> Void)?
     private let store: SettingsStore
     private var subscriptions = Set<AnyCancellable>()
 
@@ -19,10 +25,21 @@ final class SettingsModel: ObservableObject {
 
     /// 登录项以系统为准，启动和返回设置页时仅同步状态，不自动注册。
     var canManageLoginItem: Bool {
-        loginItem.canManage
+        remote == nil ? loginItem.canManage : remoteCanManage
+    }
+
+    func updateLogin(_ enabled: Bool, message: String?) {
+        guard remote != nil else { return }
+        if value.launchAtLogin != enabled { value.launchAtLogin = enabled }
+        loginItemMessage = message
+        onLoginChanged?()
     }
 
     func refreshLoginItem() {
+        if let remote {
+            remote.send(.login(nil))
+            return
+        }
         guard canManageLoginItem else {
             loginItemMessage = "请将 Status 移入「应用程序」后再管理登录项。"
             return
@@ -41,6 +58,10 @@ final class SettingsModel: ObservableObject {
     }
 
     func setLaunchAtLogin(_ enabled: Bool) {
+        if let remote {
+            remote.send(.login(enabled))
+            return
+        }
         refreshLoginItem()
         guard canManageLoginItem, enabled != value.launchAtLogin else { return }
         if enabled, loginItem.status == .requiresApproval { return }
@@ -65,10 +86,15 @@ final class SettingsModel: ObservableObject {
         }
     }
 
-    init(store: SettingsStore, loginItem: any LoginItemService = InstalledLoginItem(url: Bundle.main.bundleURL)) {
+    init(store: SettingsStore, loginItem: any LoginItemService = InstalledLoginItem(url: Bundle.main.bundleURL),
+         remote: SettingsChannel? = nil, initial: StatusSettings? = nil, canManage: Bool = false, message: String? = nil)
+    {
+        self.remote = remote
+        remoteCanManage = canManage
+        loginItemMessage = message
         self.loginItem = loginItem
         self.store = store
-        value = store.load()
+        value = initial ?? store.load()
         applyAppearance()
         // P1：value 任一变更立即落盘 + 外观实时生效。
         // dropFirst 跳过 init 加载的首次发射；removeDuplicates 避免等值重复写回。
@@ -77,7 +103,7 @@ final class SettingsModel: ObservableObject {
             .removeDuplicates()
             .sink { [weak self] newValue in self?.persist(newValue) }
             .store(in: &subscriptions)
-        refreshLoginItem()
+        if remote == nil { refreshLoginItem() }
     }
 
     func reload() {
@@ -92,7 +118,7 @@ final class SettingsModel: ObservableObject {
     }
 
     private func persist(_ settings: StatusSettings) {
-        store.save(settings)
+        if let remote { remote.send(.settings(settings)) } else { store.save(settings) }
         applyAppearance(settings)
     }
 

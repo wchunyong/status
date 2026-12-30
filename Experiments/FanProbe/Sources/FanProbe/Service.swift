@@ -1,6 +1,7 @@
 import FanLink
 import Foundation
 import os
+import XPC
 
 final class SessionGate: Sendable {
     private struct State {
@@ -48,24 +49,35 @@ final class SessionGate: Sendable {
     }
 }
 
-final class FanDaemon: NSObject, NSXPCListenerDelegate, FanService, Sendable {
+final class FanDaemon: Sendable {
     private let gate = SessionGate()
-    private let requirement: String
+    private let requirement = (try? FanIdentity.requirement(for: FanIdentity.app)) ?? ""
 
-    override init() {
-        requirement = (try? FanIdentity.requirement(for: FanIdentity.app)) ?? ""
-        super.init()
-    }
-
-    func listener(_: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection) -> Bool {
-        var console = stat()
-        guard !requirement.isEmpty, stat("/dev/console", &console) == 0, console.st_uid != 0,
-              console.st_uid == connection.effectiveUserIdentifier else { return false }
-        connection.setCodeSigningRequirement(requirement)
-        connection.exportedInterface = NSXPCInterface(with: FanService.self)
-        connection.exportedObject = self
-        connection.resume()
-        return true
+    func accept(_ peer: xpc_object_t) {
+        guard xpc_get_type(peer) == XPC_TYPE_CONNECTION else { return }
+        xpc_connection_set_event_handler(peer) { [self] message in
+            guard xpc_get_type(message) == XPC_TYPE_DICTIONARY,
+                  let sender = xpc_dictionary_get_remote_connection(message),
+                  let reply = xpc_dictionary_create_reply(message) else { return }
+            var console = stat()
+            guard stat("/dev/console", &console) == 0, console.st_uid != 0,
+                  xpc_connection_get_euid(sender) == console.st_uid,
+                  FanIdentity.accepts(message, requirement: requirement),
+                  let request = FanRequest(message)
+            else {
+                xpc_connection_cancel(sender)
+                return
+            }
+            // The mutable XPC dictionary belongs exclusively to the single completion.
+            let response = OSAllocatedUnfairLock(uncheckedState: (sender, reply))
+            run(request) { confirmed in
+                response.withLockUnchecked { pair in
+                    xpc_dictionary_set_bool(pair.1, "confirmed", confirmed)
+                    xpc_connection_send_message(pair.0, pair.1)
+                }
+            }
+        }
+        xpc_connection_activate(peer)
     }
 
     func terminate() {
@@ -79,12 +91,13 @@ final class FanDaemon: NSObject, NSXPCListenerDelegate, FanService, Sendable {
         }
     }
 
-    func run(low: Int, high: Int, fixedRPM: Int, channel: FileHandle, reply: @escaping @Sendable (Bool) -> Void) {
-        guard let link = try? FanLink(channel: channel), gate.begin(link) else { return reply(false) }
+    private func run(_ request: FanRequest, reply: @escaping @Sendable (Bool) -> Void) {
+        let link = request.link
+        guard gate.begin(link) else { return reply(false) }
         DispatchQueue.global(qos: .utility).async { [self] in
             let id = UUID()
             do {
-                try runWorker(id: id, link: link, low: low, high: high, fixedRPM: fixedRPM)
+                try runWorker(id: id, link: link, low: request.low, high: request.high, fixedRPM: request.fixedRPM)
                 reply(true)
             } catch {
                 #if FAN_QUALIFICATION
@@ -113,9 +126,8 @@ func serve() throws -> Never {
     let termination = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .global(qos: .utility))
     termination.setEventHandler { daemon.terminate() }
     termination.resume()
-    let listener = NSXPCListener(machServiceName: FanIdentity.helper)
-    listener.delegate = daemon
-    listener.resume()
-    daemon.exitWhenIdle()
+    let listener = xpc_connection_create_mach_service(FanIdentity.helper, nil, UInt64(XPC_CONNECTION_MACH_SERVICE_LISTENER))
+    xpc_connection_set_event_handler(listener) { daemon.accept($0) }
+    xpc_connection_activate(listener)
     withExtendedLifetime((listener, daemon, termination)) { dispatchMain() }
 }

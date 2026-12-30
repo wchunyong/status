@@ -2,6 +2,7 @@
     import FanLink
     import Foundation
     import os
+    import XPC
 
     /// Enqueue at most one main-actor update. If the UI stops consuming
     /// samples for three more ticks, the client must stop renewing the lease.
@@ -52,16 +53,18 @@
         /// Called off the main actor. UI rendering can never delay a renewal.
         func run(low: Int, high: Int, fixedRPM: Int = 0, update: @escaping @MainActor @Sendable (FanSnapshot) -> Void) -> Bool {
             guard let requirement = try? FanIdentity.requirement(for: FanIdentity.helper) else { return false }
-            let connection = NSXPCConnection(machServiceName: FanIdentity.helper, options: .privileged)
-            connection.setCodeSigningRequirement(requirement)
-            connection.remoteObjectInterface = NSXPCInterface(with: FanService.self)
-            connection.interruptionHandler = { [weak self] in self?.finish(false) }
-            connection.invalidationHandler = { [weak self] in self?.finish(false) }
-            connection.resume()
-            defer { connection.invalidate() }
-            let proxy = connection.remoteObjectProxyWithErrorHandler { [weak self] _ in self?.finish(false) }
-            guard let service = proxy as? FanService else { return false }
-            service.run(low: low, high: high, fixedRPM: fixedRPM, channel: endpoint) { [weak self] ok in self?.finish(ok) }
+            let flags = UInt64(XPC_CONNECTION_MACH_SERVICE_PRIVILEGED)
+            let connection = xpc_connection_create_mach_service(FanIdentity.helper, nil, flags)
+            xpc_connection_set_event_handler(connection) { [weak self] event in
+                if xpc_get_type(event) == XPC_TYPE_ERROR { self?.finish(false) }
+            }
+            xpc_connection_activate(connection)
+            defer { xpc_connection_cancel(connection) }
+            let message = FanRequest.message(low: low, high: high, fixedRPM: fixedRPM, channel: endpoint)
+            xpc_connection_send_message_with_reply(connection, message, nil) { [weak self] reply in
+                let trusted = FanIdentity.accepts(reply, requirement: requirement)
+                self?.finish(trusted && xpc_dictionary_get_bool(reply, "confirmed"))
+            }
             let delivery = FanDelivery()
             while let sample = try? client.receiveSample() {
                 let action = delivery.next()
