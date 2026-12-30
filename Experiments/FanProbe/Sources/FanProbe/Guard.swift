@@ -32,21 +32,18 @@ extension SMC {
 }
 
 func runGuard(_ smc: SMC, arguments: [String]) throws {
-    let path = "/private/var/run/status-fan-lab.lock"
-    let lock = open(path, O_CREAT | O_RDWR | O_EXLOCK | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC, 0o600)
-    guard lock >= 0 else { throw ProbeError("Another session") }
-    defer {
-        unlink(path)
-        close(lock)
+    try SessionLock.withNew { lock in
+        // Prime a separate SMC connection and validate the mode key before arming.
+        guard try smc.byte("F0Md") == 0 else { throw ProbeError("Not automatic") }
+        let child = Process()
+        child.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
+        child.standardInput = FileHandle(fileDescriptor: lock, closeOnDealloc: false)
+        child.arguments = ["--worker"] + arguments.dropFirst()
+        try supervise(child) {
+            try smc.releaseFan()
+            try SessionLock.clear(lock)
+            print("Guard verified automatic mode")
+        }
+        print("Worker verified automatic mode")
     }
-    // Prime a separate SMC connection and validate the mode key before arming.
-    guard try smc.byte("F0Md") == 0 else { throw ProbeError("Not automatic") }
-    let child = Process()
-    child.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
-    child.arguments = ["--worker"] + arguments.dropFirst()
-    try supervise(child) {
-        try smc.releaseFan()
-        print("Guard verified automatic mode")
-    }
-    print("Worker verified automatic mode")
 }

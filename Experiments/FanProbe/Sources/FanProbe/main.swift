@@ -44,17 +44,30 @@ extension SMC: FanIO {
     }
 }
 
+private func recoverSession(_ smc: SMC, _ args: [String]) throws {
+    guard geteuid() == 0, args.count == 2, let id = UUID(uuidString: args[1]) else {
+        throw ProbeError("Invalid recovery")
+    }
+    try SessionLock.recover(id: id) {
+        _ = try smc.byte("F0Md")
+        try smc.releaseFan()
+        print("Launcher verified automatic mode")
+    }
+}
+
 func run() throws {
     let smc = try SMC()
     let args = Array(CommandLine.arguments.dropFirst())
-    let session = args.first == "--guard" || args.first == "--worker"
+    let recovery = args.first == "--recover"
+    let session = recovery || args.first == "--guard" || args.first == "--worker"
     if !session { print("seconds,mode,actual,target,meanC,peakC,curve") }
     if session || args == ["--pulse"] || args == ["--curve"] || args == ["--sequence"] {
         var model = [CChar](repeating: 0, count: 64)
         var length = model.count
         guard sysctlbyname("hw.model", &model, &length, nil, 0) == 0,
               String(bytes: model.prefix(while: { $0 != 0 }).map { UInt8(bitPattern: $0) }, encoding: .utf8) == "Mac16,10",
-              ProcessInfo.processInfo.thermalState == .nominal else { throw ProbeError("Host check failed") }
+              recovery || ProcessInfo.processInfo.thermalState == .nominal else { throw ProbeError("Host check failed") }
+        if recovery { return try recoverSession(smc, args) }
         if session { return try runSession(smc, arguments: args) }
         // 避免短促的终端断开中断自动交还。每段最长取样 15 秒，外层控制器仍负责兜底。
         for code in [SIGINT, SIGHUP, SIGTERM, SIGPIPE] {

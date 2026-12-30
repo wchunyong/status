@@ -21,8 +21,9 @@ func runSession(_ smc: SMC, arguments: [String]) throws {
         try runGuard(smc, arguments: arguments)
         return
     }
+    try SessionLock.validateWorker()
     let link = try FanLink(connect: id)
-    var worker = Worker(smc: smc, link: link, curve: curve)
+    var worker = Worker(smc: smc, link: link, id: id, curve: curve)
     do {
         try worker.run()
     } catch is FanLink.Failure {
@@ -37,6 +38,7 @@ func runSession(_ smc: SMC, arguments: [String]) throws {
 private struct Worker {
     let smc: SMC
     let link: FanLink
+    let id: UUID
     var curve: SessionCurve
     var tracker = ResponseTracker()
     var armed = false
@@ -58,6 +60,7 @@ private struct Worker {
                 guard try smc.byte("F0Md") == 0 else { throw ProbeError("New owner") }
                 try notifyGuard(1)
                 armed = true
+                try SessionLock.arm(STDIN_FILENO, id: id)
                 try smc.setManual(true)
             } else {
                 try notifyGuard(2)
@@ -76,6 +79,7 @@ private struct Worker {
     func finish() throws {
         guard armed else { return }
         try smc.releaseFan()
+        try SessionLock.clear(STDIN_FILENO)
         try notifyGuard(3)
     }
 }

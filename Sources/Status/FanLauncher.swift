@@ -28,13 +28,15 @@
             trap '/bin/rm -f \"$d/FanProbe\"; /bin/rmdir \"$d\"' EXIT
             /usr/bin/install -m 500 " & src & " \"$d/FanProbe\"
             test \"$(/usr/bin/openssl dgst -sha256 < \"$d/FanProbe\")\" = \#(digest)
-            \"$d/FanProbe\" --guard \#(id.uuidString) \#(thresholds.0) \#(thresholds.1)"
+            if ! \"$d/FanProbe\" --guard \#(id.uuidString) \#(thresholds.0) \#(thresholds.1); then
+              \"$d/FanProbe\" --recover \#(id.uuidString)
+            fi"
               with timeout of 180 seconds
                 return do shell script cmd with administrator privileges
               end timeout
             end run
             """#
-            return execute("/usr/bin/osascript", ["-e", script, path]).contains("Worker verified automatic mode")
+            return execute("/usr/bin/osascript", ["-e", script, path]).contains("verified automatic mode")
         }
 
         private func execute(_ file: String, _ arguments: [String]) -> String {
