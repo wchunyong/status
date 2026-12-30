@@ -45,6 +45,36 @@ final class SessionTests: XCTestCase {
         }, pause: {})
         XCTAssertEqual(attempts, 2)
         XCTAssertThrowsError(try recover(mode: { 1 }, reset: {}, pause: {}))
-        try recover(mode: { 0 }, reset: { XCTFail("Already automatic") }, pause: {})
+        var resets = 0
+        try recover(mode: { 0 }, reset: { resets += 1 }, pause: {})
+        XCTAssertEqual(resets, 1, "An armed session must explicitly cancel a pending manual write")
+    }
+}
+
+extension SessionTests {
+    func testStaleAutomaticModeCannotDisarmGuard() throws {
+        var reads: [UInt8] = [0, 1, 1, 0, 0, 0, 0]
+        var resets = 0
+        try recover(mode: { reads.isEmpty ? 0 : reads.removeFirst() }, reset: { resets += 1 }, pause: {})
+        XCTAssertGreaterThan(resets, 0)
+        XCTAssertLessThanOrEqual(reads.count, 1)
+    }
+
+    func testSingleAutomaticSampleIsNotRecovery() {
+        var count = 0
+        XCTAssertThrowsError(try recover(mode: {
+            count += 1
+            return count.isMultiple(of: 2) ? 0 : 1
+        }, reset: {}, pause: {}))
+    }
+
+    func testDelayedWriteConfirmationAndPermanentMismatch() throws {
+        var delays = 0
+        try confirmWrite(target: 1829, read: {
+            delays == 0 ? (0, 1000) : (1, delays == 1 ? 1000 : 1829)
+        }, pause: { delays += 1 })
+        XCTAssertEqual(delays, 2)
+        XCTAssertThrowsError(try confirmWrite(target: 1829, read: { (1, 1000) }, pause: {}))
+        XCTAssertThrowsError(try confirmWrite(target: 1829, read: { (0, 1829) }, pause: {}))
     }
 }

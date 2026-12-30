@@ -45,11 +45,14 @@ struct GuardLease {
 
 /// 温度传感器损坏也必须能交还。此处只依赖模式键。
 func recover(mode: () throws -> UInt8, reset: () throws -> Void, pause: () -> Void) throws {
-    if (try? mode()) == 0 { return }
+    // Only armed sessions reach this path. Even an initial zero can predate the manual write.
     for _ in 0 ..< 3 {
         try? reset()
-        pause()
-        if (try? mode()) == 0 { return }
+        for sample in 1 ... 3 {
+            pause()
+            guard (try? mode()) == 0 else { break }
+            if sample == 3 { return }
+        }
     }
     throw ProbeError("Automatic mode NOT confirmed")
 }
@@ -73,4 +76,14 @@ struct ResponseTracker {
         misses = abs(rpm - requested) <= 120 ? 0 : misses + 1
         guard misses < 3 else { throw ProbeError("Fan did not track") }
     }
+}
+
+func confirmWrite(target: Float, read: () throws -> (UInt8, Float), pause: () -> Void) throws {
+    // F0Md and F0Tg may update at different times. Only retry reads, never the target write.
+    for attempt in 0 ... 4 {
+        if attempt > 0 { pause() }
+        let (mode, rpm) = try read()
+        if mode == 1, abs(rpm - target) <= 5 { return }
+    }
+    throw ProbeError("Write not confirmed")
 }

@@ -65,8 +65,9 @@ private struct Worker {
             if let next {
                 try smc.setTarget(next)
                 tracker.command(next)
-                guard try smc.byte("F0Md") == 1, try abs(smc.float("F0Tg") - next) <= 5
-                else { throw ProbeError("Write failed") }
+                try confirmWrite(target: next, read: {
+                    try (smc.byte("F0Md"), smc.float("F0Tg"))
+                }, pause: { usleep(125_000) })
             }
             try link.waitForNextTick()
         }
