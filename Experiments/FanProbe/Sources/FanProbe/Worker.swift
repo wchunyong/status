@@ -43,7 +43,7 @@ private struct Worker {
             try tracker.check(mode: sample.mode, rpm: sample.rpm, target: sample.target, peak: sample.peak)
             let mean = sample.mean
             try link.sendSample(mean: mean, rpm: sample.rpm, target: sample.target)
-            try link.expectRenewal()
+            if let rpm = try link.clientRenewal() { try curve.adjustFixedRPM(rpm) }
             try watch.pulse()
             let now = clockSeconds()
             guard deadline.waitMilliseconds(at: now) > 0 else { return }

@@ -22,6 +22,24 @@ final class DisplayTests: XCTestCase {
         XCTAssertEqual(bar.columns.map(\.bottom), ["— RPM"])
     }
 
+    @MainActor
+    func testSettingsDoesNotLoadHostingTreeAndReleasesOnClose() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let app = NSApplication.shared
+        let model = SettingsModel(store: SettingsStore(defaults: defaults))
+        let owner = SettingsWindowController(settingsModel: model)
+        var closed = false
+        owner.onClose = { closed = true }
+        let window = try XCTUnwrap(app.windows.first { $0.delegate === owner })
+        XCTAssertTrue(window.contentView is SettingsView)
+        window.close()
+        XCTAssertTrue(closed)
+        XCTAssertNil(window.contentViewController)
+        XCTAssertNil(window.delegate)
+    }
+
     func testFanPlacementRespectsOrderBeforeFiltering() throws {
         let json = #"{"itemOrder":["network","cpu","memory"],"hiddenItems":["network"],"fanPosition":2}"#
         let settings = try JSONDecoder().decode(StatusSettings.self, from: Data(json.utf8))
@@ -138,8 +156,8 @@ extension DisplayTests {
                 let live = Image(nsImage: bar.image()).renderingMode(.template)
                     .foregroundStyle(.white).padding(8).background(Color(white: 0.13))
                 try capture(NSHostingView(rootView: live), name: "FanMenu")
-                try capture(NSHostingView(rootView: SettingsView(model: settings)), name: "Settings")
-                try capture(NSHostingView(rootView: SettingsView(model: settings, page: .display)), name: "Display")
+                try capture(SettingsView(model: settings), name: "Settings")
+                try capture(SettingsView(model: settings, page: .display), name: "Display")
             }
             return size.height
         }
@@ -204,8 +222,7 @@ extension DisplayTests {
             XCTAssertFalse(state.enabled)
             XCTAssertTrue(state.notice.contains("批准"))
             XCTAssertEqual(state.serviceAction, "移除服务")
-            let content = FanLabView(model: state).frame(width: 500, height: 320)
-            let view = NSHostingView(rootView: content.background(Color(nsColor: .windowBackgroundColor)))
+            let view = FanLabView(model: state)
             try capture(view, name: "FanApproval")
             XCTAssertTrue(state.pending)
             state.syncService(.notRegistered)
@@ -224,13 +241,11 @@ extension DisplayTests {
             XCTAssertFalse(state.canStart)
             state.apply(FanSample(mode: 0, rpm: 1001, target: 1000, mean: 54.25, peak: 57))
             XCTAssertTrue(state.canStart)
-            let content = FanLabView(model: state).frame(width: 500, height: 320)
-            let view = NSHostingView(rootView: content.background(Color(nsColor: .windowBackgroundColor)))
+            let view = FanLabView(model: state)
             try capture(view, name: "FanLab")
             for mode in [FanMode.temperature, .fixed] {
                 state.draft.mode = mode
-                let page = FanLabView(model: state).frame(width: 500, height: 320)
-                try capture(NSHostingView(rootView: page.background(Color(nsColor: .windowBackgroundColor))), name: mode.rawValue)
+                try capture(FanLabView(model: state), name: mode.rawValue)
             }
             state.apply(nil)
             XCTAssertFalse(state.canStart)

@@ -1,5 +1,4 @@
 import AppKit
-import SwiftUI
 
 private final class SettingsWindow: NSWindow {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
@@ -13,7 +12,7 @@ private final class SettingsWindow: NSWindow {
     }
 }
 
-/// 用 NSWindow + NSHostingController 承载 SwiftUI 设置界面（R-016/R-017）。
+/// 设置窗口只在可见期间持有控件和订阅。
 @MainActor
 final class SettingsWindowController: NSObject, NSWindowDelegate {
     var onClose: (() -> Void)?
@@ -21,12 +20,11 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private var controller: NSWindowController?
 
     init(settingsModel: SettingsModel) {
-        let hosting = NSHostingController(rootView: SettingsView(model: settingsModel))
-        let size = NSSize(width: 500, height: 380)
-        hosting.view.frame.size = size
+        let content = SettingsView(model: settingsModel)
+        let size = content.frame.size
         let window = SettingsWindow(contentRect: NSRect(origin: .zero, size: size),
                                     styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
-        window.contentViewController = hosting
+        window.contentView = content
         window.title = "Status 设置"
         window.isReleasedWhenClosed = false
         window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
@@ -54,8 +52,11 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_: Notification) {
+        controller?.window?.delegate = nil
+        controller?.window?.contentView = nil
         controller = nil
         onClose?()
-        NSApp.setActivationPolicy(.accessory)
+        onClose = nil
+        if NSApp.activationPolicy() == .regular { NSApp.setActivationPolicy(.accessory) }
     }
 }

@@ -19,7 +19,7 @@ struct SessionDeadline {
 struct SessionCurve {
     let low: Float
     let high: Float
-    private let fixedRPM: Float?
+    private var fixedRPM: Float?
     private var hot = false
     private var prior: (time: Double, mean: Float)?
     private var lastWrite: (time: Double, rpm: Float)?
@@ -30,6 +30,13 @@ struct SessionCurve {
         guard (40 ... 55).contains(low), (75 ... 90).contains(high) else { throw ProbeError("Invalid thresholds") }
         self.low = Float(low)
         self.high = Float(high)
+    }
+
+    mutating func adjustFixedRPM(_ value: Int) throws {
+        guard fixedRPM != nil, (1350 ... 2500).contains(value), value.isMultiple(of: 50) else {
+            throw ProbeError("Invalid fixed adjustment")
+        }
+        fixedRPM = Float(value)
     }
 
     mutating func update(mean: Float, peak: Float, at time: Double) throws -> Float? {

@@ -7,7 +7,7 @@ public struct FanSnapshot: Sendable {
     public let target: Float
 }
 
-/// A private local stream. The unprivileged endpoint can only renew or close.
+/// A private local stream. Only a fixed-speed session accepts a bounded adjustment on renewal.
 /// The descriptor is immutable. Cancellation uses shutdown, never close from a second thread.
 public final class FanLink: Sendable {
     public enum Failure: Error { case disconnected }
@@ -64,8 +64,13 @@ public final class FanLink: Sendable {
         return data
     }
 
-    public func renew() throws {
+    /// Keep the one-byte heartbeat. 1 = unchanged, 2...25 = one of 24 validated fixed targets.
+    public func renew(fixedRPM: Int? = nil) throws {
         var value: UInt8 = 1
+        if let fixedRPM {
+            guard (1350 ... 2500).contains(fixedRPM), fixedRPM.isMultiple(of: 50) else { throw Failure.disconnected }
+            value = UInt8(2 + (fixedRPM - 1350) / 50)
+        }
         guard send(fd, &value, 1, MSG_DONTWAIT) == 1 else { throw Failure.disconnected }
     }
 
@@ -75,8 +80,13 @@ public final class FanLink: Sendable {
     }
 
     public func expectRenewal(timeout: Int32 = 1400) throws {
+        guard try clientRenewal(timeout: timeout) == nil else { throw Failure.disconnected }
+    }
+
+    public func clientRenewal(timeout: Int32 = 1400) throws -> Int? {
         try ready(timeout)
         var value: UInt8 = 0
-        guard recv(fd, &value, 1, MSG_DONTWAIT) == 1, value == 1 else { throw Failure.disconnected }
+        guard recv(fd, &value, 1, MSG_DONTWAIT) == 1, (1 ... 25).contains(value) else { throw Failure.disconnected }
+        return value == 1 ? nil : 1350 + (Int(value) - 2) * 50
     }
 }

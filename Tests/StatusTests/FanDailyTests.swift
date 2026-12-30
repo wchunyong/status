@@ -7,6 +7,60 @@
 
     final class FanDailyTests: XCTestCase {
         @MainActor
+        func testSliderCommitsOnceAndIgnoresDisabledOrInterruptedDrag() throws {
+            let frame = NSRect(x: 0, y: 0, width: 288, height: 30)
+            let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+            let slider = SpeedSlider(frame: frame)
+            window.contentView?.addSubview(slider)
+            slider.minValue = 1350
+            slider.maxValue = 2500
+            slider.integerValue = 1750
+            var sent: [Int] = []
+            slider.commit = { sent.append($0) }
+            func event(_ type: NSEvent.EventType, _ x: CGFloat) throws -> NSEvent {
+                try XCTUnwrap(NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: 15), modifierFlags: [],
+                                                 timestamp: ProcessInfo.processInfo.systemUptime,
+                                                 windowNumber: window.windowNumber,
+                                                 context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+            }
+            try slider.mouseDown(with: event(.leftMouseDown, 103))
+            XCTAssertTrue(slider.dragging)
+            for i in 0 ..< 500 {
+                try slider.mouseDragged(with: event(.leftMouseDragged, 103 + CGFloat(i) * 0.12))
+            }
+            XCTAssertTrue(sent.isEmpty)
+            XCTAssertEqual(slider.snapped, 2000)
+            try slider.mouseUp(with: event(.leftMouseUp, 162))
+            XCTAssertEqual(sent, [2000])
+            XCTAssertFalse(slider.dragging)
+            try slider.mouseDown(with: event(.leftMouseDown, 162))
+            try slider.mouseDragged(with: event(.leftMouseDragged, 400))
+            XCTAssertEqual(slider.snapped, 2500)
+            slider.isEnabled = false
+            try slider.mouseUp(with: event(.leftMouseUp, 400))
+            try slider.mouseDown(with: event(.leftMouseDown, 50))
+            XCTAssertFalse(slider.dragging)
+            XCTAssertEqual(sent, [2000])
+        }
+
+        @MainActor
+        func testOffDisablesModeAndSpeedAndHidesTemperatureEditor() throws {
+            let model = FanLabModel()
+            weak var released: FanLabView?
+            try autoreleasepool {
+                let view = FanLabView(model: model)
+                released = view
+                let mode = try XCTUnwrap(view.subviews.compactMap { $0 as? NSSegmentedControl }.first)
+                XCTAssertFalse(mode.isEnabled)
+                let slider = try XCTUnwrap(view.subviews.compactMap { $0 as? NSSlider }.first)
+                XCTAssertTrue(slider.isHidden)
+                XCTAssertFalse(slider.isEnabled)
+                XCTAssertFalse(view.subviews.compactMap { $0 as? NSTextField }.contains { $0.stringValue.contains("起调温度") })
+            }
+            XCTAssertNil(released)
+        }
+
+        @MainActor
         func testLiveMenuRoundsActualSpeedAndKeepsWidth() {
             var settings = StatusSettings()
             settings.itemOrder = [.network, .cpu, .memory]
@@ -38,12 +92,16 @@
             XCTAssertEqual(model.preferredMode, .temperature)
             model.edit { $0.mode = .fixed }
             model.edit { $0.rpm = 1750 }
+            XCTAssertEqual(model.draft, FanPlan())
             XCTAssertFalse(model.controlOn)
             model.setControl(false)
             XCTAssertFalse(model.running)
             XCTAssertEqual(model.selected.mode, .system)
-            XCTAssertEqual(model.preferredMode, .fixed)
+            XCTAssertEqual(model.preferredMode, .temperature)
             if FanIdentity.sessionSeconds == nil {
+                FanPlan(mode: .fixed, rpm: 1750).save(defaults)
+                let active = FanLabModel(defaults: defaults)
+                active.setControl(false)
                 let reopened = FanLabModel(defaults: defaults)
                 XCTAssertEqual(reopened.preferredMode, .fixed)
                 XCTAssertEqual(reopened.draft.rpm, 1750)
@@ -71,7 +129,7 @@
             plan.save(defaults)
             let state = FanLabModel(defaults: defaults)
             if FanIdentity.sessionSeconds == nil {
-                XCTAssertEqual(state.selected, FanPlan(mode: .temperature, low: 50, high: 90, rpm: 1850))
+                XCTAssertEqual(state.selected, FanPlan(mode: .temperature, low: 49, high: 90, rpm: 1850))
                 state.finished(FanSample(mode: 0, rpm: 1420, target: 1000, mean: 52, peak: 54), confirmed: false)
                 XCTAssertEqual(state.reading.speed, "1420 RPM")
                 XCTAssertEqual(FanPlan.load(defaults).mode, .system)

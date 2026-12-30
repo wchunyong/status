@@ -39,7 +39,8 @@
         static func load(_ defaults: UserDefaults) -> Self {
             guard let data = defaults.data(forKey: key),
                   var plan = try? JSONDecoder().decode(Self.self, from: data), plan.valid else { return Self() }
-            // Migrate the two discontinued presets to the validated gentle curve.
+            // Old adjustable thresholds migrate to the built-in curve.
+            plan.low = 49
             plan.high = 90
             return plan
         }
@@ -74,7 +75,6 @@
         @Published var draft: FanPlan
         @Published private(set) var selected: FanPlan
         @Published private(set) var reading = FanReading.unavailable
-        @Published private(set) var target: Int?
         @Published private(set) var message = ""
         @Published private(set) var running = false
         @Published private(set) var canStart = false
@@ -87,10 +87,10 @@
         private var revision = 0
         private var suspended = false
         private var sampling = false
-        private var fault: String?
-        private var external = false
+        @Published private var fault: String?
+        @Published private var external = false
         @Published private var awaitingApproval: FanPlan?
-        private var pendingEdit: Task<Void, Never>?
+
         let installed: Bool = {
             let app = Bundle.main.bundleURL
             guard app.deletingLastPathComponent().path == "/Applications",
@@ -128,7 +128,7 @@
 
         var activeTitle: String {
             if stopping { return "正在交还" }
-            if running { return target == nil ? "正在连接" : selected.mode.title }
+            if running { return selected.mode.title }
             if awaitingApproval != nil { return "等待批准" }
             if external { return "其他工具控制" }
             if reading.mean == nil { return "暂无读数" }
@@ -149,7 +149,6 @@
         }
 
         func setControl(_ active: Bool) {
-            pendingEdit?.cancel()
             guard !stopping else { return }
             if active {
                 guard !external, draft.valid else { return }
@@ -164,26 +163,24 @@
             }
         }
 
-        /// Coalesce slider/stepper events. Never let a delayed edit re-arm a stopped session.
+        var canEdit: Bool {
+            controlOn && !stopping && !pending
+        }
+
+        /// The native slider sends one edit at the end of tracking.
         func edit(_ change: (inout FanPlan) -> Void) {
+            guard canEdit else { return }
             var next = draft
             change(&next)
-            guard !stopping, next.valid, next != draft else { return }
+            guard next.mode != .system, next.valid, next.low == 49, next.high == 90,
+                  next.rpm.isMultiple(of: 50), next != draft else { return }
             draft = next
-            pendingEdit?.cancel()
-            let wasOn = controlOn
-            if awaitingApproval != nil {
-                awaitingApproval = next
-                return
-            }
-            pendingEdit = Task { [weak self] in
-                do { try await Task.sleep(for: .milliseconds(450)) } catch { return }
-                guard let self, !suspended, !stopping, wasOn == controlOn, selected != draft else { return }
-                if wasOn {
-                    request()
-                } else if selected.mode == .system {
-                    selectSystem()
-                }
+            if next.mode == .fixed, selected.mode == .fixed, let session {
+                session.updateFixedRPM(next.rpm)
+                selected = next
+                if let defaults { selected.save(defaults) }
+            } else {
+                request()
             }
         }
 
@@ -234,7 +231,6 @@
         }
 
         private func selectSystem() {
-            pendingEdit?.cancel()
             let previous = preferredMode
             draft.mode = .system
             draft.lastMode = previous
@@ -266,7 +262,7 @@
         func apply(_ sample: FanSample?) -> Bool {
             let ready = sample?.canStart == true
             if canStart != ready { canStart = ready }
-            external = sample?.mode == 1
+            if external != (sample?.mode == 1) { external = sample?.mode == 1 }
             guard let sample else {
                 reading = .unavailable
                 message = "暂时无法读取风扇数据。"
@@ -301,7 +297,6 @@
         }
 
         func suspend() {
-            pendingEdit?.cancel()
             suspended = true
             revision += 1
             stop()
@@ -344,8 +339,6 @@
                     driver.run(low: plan.low, high: plan.high, fixedRPM: plan.mode == .fixed ? plan.rpm : 0) { [self] sample in
                         guard session === driver, !stopping else { return }
                         show(mean: sample.mean, rpm: sample.rpm)
-                        let speed = Int(sample.target.rounded())
-                        if speed != target { target = speed }
                         if !message.isEmpty { message = "" }
                     }
                 }.value
@@ -365,7 +358,6 @@
             let intentional = stopping
             running = false
             stopping = false
-            target = nil
             if intentional, confirmed, sample == nil {
                 // A sleeping device may be unavailable even after a verified release.
                 reading = .unavailable

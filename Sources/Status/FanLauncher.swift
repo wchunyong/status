@@ -24,11 +24,16 @@
     final class FanLauncher: Sendable {
         private let client: FanLink
         private let endpoint: FileHandle
+        private let nextRPM = OSAllocatedUnfairLock<Int?>(initialState: nil)
         private let result = OSAllocatedUnfairLock<Bool?>(initialState: nil)
         private let done = DispatchSemaphore(value: 0)
 
         init() throws {
             (client, endpoint) = try FanLink.pair()
+        }
+
+        func updateFixedRPM(_ rpm: Int) {
+            nextRPM.withLock { $0 = rpm }
         }
 
         func stop() {
@@ -60,7 +65,11 @@
             let delivery = FanDelivery()
             while let sample = try? client.receiveSample() {
                 let action = delivery.next()
-                guard action != .stop, (try? client.renew()) != nil else { break }
+                let adjustment = nextRPM.withLock { value in
+                    defer { value = nil }
+                    return value
+                }
+                guard action != .stop, (try? client.renew(fixedRPM: adjustment)) != nil else { break }
                 if action == .deliver {
                     Task { @MainActor in
                         update(sample)

@@ -39,3 +39,34 @@ final class DailyTests: XCTestCase {
         }
     }
 }
+
+extension DailyTests {
+    func testRenewalAdjustmentsCannotChangeModeOrBypassHeatAndWriteInterval() throws {
+        let (app, endpoint) = try FanLink.pair()
+        let worker = try FanLink(channel: endpoint)
+        try app.renew()
+        XCTAssertNil(try worker.clientRenewal())
+        for value in stride(from: 1350, through: 2500, by: 50) {
+            try app.renew(fixedRPM: value)
+            XCTAssertEqual(try worker.clientRenewal(), value)
+        }
+        for invalid in [Int.min, 0, 1349, 1501, 2501, Int.max] {
+            XCTAssertThrowsError(try app.renew(fixedRPM: invalid))
+        }
+        try app.renew(fixedRPM: 1800)
+        XCTAssertThrowsError(try worker.expectRenewal())
+        var auto = try SessionCurve(low: 49, high: 90)
+        XCTAssertThrowsError(try auto.adjustFixedRPM(1800))
+        var fixed = try SessionCurve(low: 49, high: 90, fixedRPM: 1750)
+        XCTAssertEqual(try fixed.update(mean: 50, peak: 55, at: 0), 1750)
+        try fixed.adjustFixedRPM(2000)
+        XCTAssertNil(try fixed.update(mean: 50, peak: 55, at: 2))
+        XCTAssertEqual(try fixed.update(mean: 50, peak: 55, at: 4), 2000)
+        try fixed.adjustFixedRPM(1350)
+        XCTAssertEqual(try fixed.update(mean: 65, peak: 71, at: 8), 2500)
+        XCTAssertNil(try fixed.update(mean: 60, peak: 68, at: 10))
+        XCTAssertEqual(try fixed.update(mean: 55, peak: 65, at: 12), 1350)
+        app.stop()
+        XCTAssertThrowsError(try worker.clientRenewal())
+    }
+}
