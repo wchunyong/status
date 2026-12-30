@@ -87,6 +87,16 @@ struct StatusBarItemContent: Equatable {
         return NSSize(width: max(1, width), height: 20)
     }
 
+    /// CPU、内存和风扇共用上下排样式，网速两行保留同一字号。
+    func fonts(for column: Column) -> (top: NSFont, bottom: NSFont) {
+        if column.isNetwork {
+            let rate = NSFont.monospacedDigitSystemFont(ofSize: compact ? 7.5 : 8.5, weight: .medium)
+            return (rate, rate)
+        }
+        return (.monospacedDigitSystemFont(ofSize: compact ? 8 : 9.5, weight: .semibold),
+                .monospacedDigitSystemFont(ofSize: compact ? 6.5 : 7.5, weight: .semibold))
+    }
+
     /// 标准按钮使用黑色透明模板，系统负责高亮和深浅色适配。
     @MainActor
     func image() -> NSImage {
@@ -104,11 +114,9 @@ struct StatusBarItemContent: Equatable {
         graphics.clear(CGRect(origin: .zero, size: size))
         var x: CGFloat = 0
         for column in columns {
-            let topSize: CGFloat = column.isNetwork ? (compact ? 7.5 : 8.5) : (compact ? 8 : 9.5)
-            let labelSize: CGFloat = column.isFan ? (compact ? 7 : 8) : (compact ? 6.5 : 7.5)
-            let bottomSize = column.isNetwork ? topSize : labelSize
-            let top = Row(column.top, size: topSize, network: column.isNetwork)
-            let bottom = Row(column.bottom, size: bottomSize, network: column.isNetwork)
+            let font = fonts(for: column)
+            let top = Row(column.top, font: font.top)
+            let bottom = Row(column.bottom, font: font.bottom)
             // 网速两行作为一组居中，使箭头共用左边界。其他指标逐行居中。
             let groupWidth = column.isNetwork ? max(top.width, bottom.width) : nil
             top.draw(in: graphics, at: CGPoint(x: x, y: 14.5), width: column.width, groupWidth: groupWidth)
@@ -127,8 +135,7 @@ struct StatusBarItemContent: Equatable {
         let width: CGFloat
         let capHeight: CGFloat
 
-        init(_ string: String, size: CGFloat, network: Bool) {
-            let font = NSFont.monospacedDigitSystemFont(ofSize: size, weight: network ? .medium : .semibold)
+        init(_ string: String, font: NSFont) {
             let text = NSAttributedString(string: string, attributes: [.font: font, .foregroundColor: NSColor.black])
             line = CTLineCreateWithAttributedString(text)
             width = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))

@@ -89,3 +89,29 @@ final class MenuSpacingTests: XCTestCase {
         }
     }
 }
+
+extension MenuSpacingTests {
+    @MainActor
+    func testFanAndMemoryMatchCPUFontsWithoutScaling() {
+        for compact in [false, true] {
+            var settings = StatusSettings()
+            settings.compactMode = compact
+            settings.memoryFormat = .percent
+            settings.itemOrder = [.cpu, .memory, .network]
+            settings.hiddenItems = [.network]
+            let bar = content(settings, fan: FanReading(mean: 52, rpm: 6000))
+            XCTAssertEqual(bar.columns.map(\.bottom), ["CPU", "MEM", "6000 RPM"])
+            let value = NSFont.monospacedDigitSystemFont(ofSize: compact ? 8 : 9.5, weight: .semibold)
+            let label = NSFont.monospacedDigitSystemFont(ofSize: compact ? 6.5 : 7.5, weight: .semibold)
+            for column in bar.columns {
+                let fonts = bar.fonts(for: column)
+                XCTAssertEqual(fonts.top, value, column.top)
+                XCTAssertEqual(fonts.bottom, label, column.bottom)
+                for (text, font) in [(column.top, fonts.top), (column.bottom, fonts.bottom)] {
+                    let width = (text as NSString).size(withAttributes: [.font: font]).width
+                    XCTAssertLessThanOrEqual(width, column.width)
+                }
+            }
+        }
+    }
+}

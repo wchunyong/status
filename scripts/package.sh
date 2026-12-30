@@ -13,8 +13,8 @@ echo "▶ swift build -c release"
 case "${1:-}" in
   --fan)
     [[ $# == 1 ]] || exit 2
-    VERSION="0.1.7"
-    BUILD=9
+    VERSION="0.1.8"
+    BUILD=10
     FLAGS=(-c release -Xswiftc -DFAN_LOCAL_STATUS)
     STATUS_FAN_LAB=1 swift build "${FLAGS[@]}" --scratch-path .build/status-local --product Status
     swift build "${FLAGS[@]}" --package-path Experiments/FanProbe --scratch-path .build/fan-probe-local

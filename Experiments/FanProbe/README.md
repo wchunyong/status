@@ -18,7 +18,7 @@ STATUS_FAN_LAB=1 swift test --scratch-path .build/status-fan-trial -Xswiftc -DFA
 ./scripts/package.sh --fan
 ```
 
-本机替换包为 Status 0.1.7（构建 9），仅供已验证机型使用。它与日常版共用应用标识和设置，内嵌的服务及看护分别签为 `com.wchunyong.status.helper` 和 `com.wchunyong.status.watch`。安装前备份原应用，退出旧进程，安装到 `/Applications/Status.app`，确保签名完整且安装路径符合下文要求。普通 `./scripts/package.sh` 仍不包含温控。若要回退，先停止调速，确认交还，移除服务再换回备份。
+本机替换包为 Status 0.1.8（构建 10），仅供已验证机型使用。它与日常版共用应用标识和设置，内嵌的服务及看护分别签为 `com.wchunyong.status.helper` 和 `com.wchunyong.status.watch`。安装前备份原应用，退出旧进程，安装到 `/Applications/Status.app`，确保签名完整且安装路径符合下文要求。普通 `./scripts/package.sh` 仍不包含温控。若要回退，先停止调速，确认交还，移除服务再换回备份。
 
 ### 日常使用
 
