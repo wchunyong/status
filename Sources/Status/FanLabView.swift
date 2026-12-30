@@ -33,7 +33,7 @@
                     }
                     Button(model.serviceAction) { model.configure() }.disabled(model.running)
                     if !model.pending {
-                        Button(model.running ? "交还系统" : "运行 60 秒") {
+                        Button(model.running ? "交还系统" : "运行 \(FanIdentity.sessionSeconds) 秒") {
                             if model.running { model.stop() } else { model.start() }
                         }
                         .buttonStyle(.borderedProminent)
@@ -164,7 +164,7 @@
                         Task { @MainActor in
                             guard session === driver else { return }
                             readout = String(format: "%.1f °C   %.0f RPM", sample.mean, sample.rpm)
-                            message = String(format: "硬件目标 %.0f RPM · 最多 60 秒", sample.target)
+                            message = String(format: "硬件目标 %.0f RPM · 最多 %d 秒", sample.target, FanIdentity.sessionSeconds)
                         }
                     }
                     var sample = Self.read()

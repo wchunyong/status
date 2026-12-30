@@ -6,7 +6,13 @@ import Security
 }
 
 public enum FanIdentity {
-    public static let app = "com.wchunyong.status.fanlab"
+    #if FAN_QUALIFICATION
+        public static let app = "com.wchunyong.status.fanlab.trial6"
+        public static let sessionSeconds = 180
+    #else
+        public static let app = "com.wchunyong.status.fanlab"
+        public static let sessionSeconds = 60
+    #endif
     public static let watch = app + ".watch"
     public static let helper = app + ".helper"
 

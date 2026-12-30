@@ -47,9 +47,9 @@ public final class FanLink: Sendable {
         guard poll(&input, 1, ms) == 1, input.revents == POLLIN else { throw Failure.disconnected }
     }
 
-    public func waitForNextTick() throws {
+    public func waitForNextTick(milliseconds: Int32) throws {
         var input = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
-        guard poll(&input, 1, 2000) == 0 else { throw Failure.disconnected }
+        guard (1 ... 2000).contains(milliseconds), poll(&input, 1, milliseconds) == 0 else { throw Failure.disconnected }
     }
 
     public func sendSample(mean: Float, rpm: Float, target: Float) throws {

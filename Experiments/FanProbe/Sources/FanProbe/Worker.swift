@@ -36,8 +36,8 @@ private struct Worker {
     var armed = false
 
     mutating func run() throws {
-        let start = clockSeconds()
-        while clockSeconds() - start < 60 {
+        let deadline = SessionDeadline(start: clockSeconds())
+        while deadline.waitMilliseconds(at: clockSeconds()) > 0 {
             let sample = try reader.sample()
             guard ProcessInfo.processInfo.thermalState == .nominal else { throw ProbeError("Thermal state changed") }
             try tracker.check(mode: sample.mode, rpm: sample.rpm, target: sample.target, peak: sample.peak)
@@ -46,7 +46,7 @@ private struct Worker {
             try link.expectRenewal()
             try watch.pulse()
             let now = clockSeconds()
-            guard now - start < 60 else { return }
+            guard deadline.waitMilliseconds(at: now) > 0 else { return }
             let next = try curve.update(mean: mean, at: now)
             if !armed {
                 guard try smc.byte("F0Md") == 0 else { throw ProbeError("New owner") }
@@ -61,8 +61,10 @@ private struct Worker {
                     try (smc.byte("F0Md"), smc.float("F0Tg"))
                 }, pause: { usleep(125_000) })
             }
+            let delay = deadline.waitMilliseconds(at: clockSeconds())
+            guard delay > 0 else { return }
             do {
-                try link.waitForNextTick()
+                try link.waitForNextTick(milliseconds: delay)
             } catch is FanLink.Failure {
                 return
             }

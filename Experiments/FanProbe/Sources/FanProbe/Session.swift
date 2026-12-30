@@ -1,6 +1,18 @@
 import Darwin
 import FanLink
 
+/// Include time spent in SMC I/O and acknowledgements in the final wait.
+struct SessionDeadline {
+    let start: Double
+
+    func waitMilliseconds(at now: Double) -> Int32 {
+        let elapsed = now - start
+        let remaining = Double(FanIdentity.sessionSeconds) - elapsed
+        guard elapsed.isFinite, elapsed >= 0, remaining > 0 else { return 0 }
+        return Int32(min(2, remaining) * 1000)
+    }
+}
+
 struct SessionCurve {
     let low: Float
     let high: Float
