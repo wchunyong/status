@@ -72,43 +72,62 @@ public enum MemorySnapshotReader {
 // MARK: - Network
 
 /// 读取实时网络累计字节（sysctl NET_RT_IFLIST2，原生 64 位计数器，无 4GB 回绕）。
-/// 聚合所有「UP 且非环回」接口；接口热插拔天然容错。
 public enum NetworkSnapshotReader {
+    /// 保留原有累计值接口。速率采样必须用 readInterfaces() 区分失败和真实的零。
     public static func read() -> NetworkCounters {
-        var mib: [Int32] = [Int32(CTL_NET), Int32(PF_ROUTE), 0, 0, Int32(NET_RT_IFLIST2), 0]
-        var needed = 0
-        guard sysctl(&mib, UInt32(mib.count), nil, &needed, nil, 0) == 0, needed > 0 else {
-            return NetworkCounters(bytesIn: 0, bytesOut: 0)
+        let zero = NetworkCounters(bytesIn: 0, bytesOut: 0)
+        guard let interfaces = readInterfaces() else { return zero }
+        return interfaces.values.reduce(zero) {
+            NetworkCounters(bytesIn: $0.bytesIn &+ $1.bytesIn, bytesOut: $0.bytesOut &+ $1.bytesOut)
         }
-        var buffer = [UInt8](repeating: 0, count: needed)
-        let status = buffer.withUnsafeMutableBufferPointer { ptr -> Int32 in
-            sysctl(&mib, UInt32(mib.count), ptr.baseAddress, &needed, nil, 0)
-        }
-        guard status == 0 else { return NetworkCounters(bytesIn: 0, bytesOut: 0) }
+    }
 
-        var bytesIn: UInt64 = 0
-        var bytesOut: UInt64 = 0
-        buffer.withUnsafeBytes { rawBuffer in
-            guard let base = rawBuffer.baseAddress else { return }
-            var cursor = base
-            let end = base.advanced(by: needed)
-            while cursor < end {
-                // 公共头部：msglen(UInt16@0)、version(UInt8@2)、type(UInt8@3)
-                let msglen = Int(cursor.loadUnaligned(as: UInt16.self))
-                guard msglen > 0 else { break }
-                let type = cursor.load(fromByteOffset: 3, as: UInt8.self)
-                if type == 0x12 { // RTM_IFINFO2 → if_msghdr2（内含 if_data64 64 位计数）
-                    let m = cursor.loadUnaligned(as: if_msghdr2.self)
-                    let isUp = (m.ifm_flags & 0x1) != 0 // IFF_UP
-                    let isLoopback = (m.ifm_flags & 0x8) != 0 // IFF_LOOPBACK
-                    if isUp, !isLoopback {
-                        bytesIn &+= m.ifm_data.ifi_ibytes
-                        bytesOut &+= m.ifm_data.ifi_obytes
-                    }
-                }
-                cursor = cursor.advanced(by: msglen)
-            }
+    /// nil 表示读取失败，空字典表示没有符合 D8 的接口。
+    public static func readInterfaces() -> [UInt16: NetworkCounters]? {
+        var mib: [Int32] = [CTL_NET, PF_ROUTE, 0, 0, NET_RT_IFLIST2, 0]
+        var needed = 0
+        guard sysctl(&mib, UInt32(mib.count), nil, &needed, nil, 0) == 0, needed > 0 else { return nil }
+        var buffer = [UInt8](repeating: 0, count: needed)
+        return buffer.withUnsafeMutableBytes { raw in
+            guard sysctl(&mib, UInt32(mib.count), raw.baseAddress, &needed, nil, 0) == 0,
+                  needed > 0, needed <= raw.count else { return nil }
+            return parse(UnsafeRawBufferPointer(rebasing: raw.prefix(needed)))
         }
-        return NetworkCounters(bytesIn: bytesIn, bytesOut: bytesOut)
+    }
+
+    static func includes(name: String, flags: Int32) -> Bool {
+        flags & IFF_UP != 0 && flags & IFF_LOOPBACK == 0 && name.hasPrefix("en")
+            && name.utf8.count > 2 && name.utf8.dropFirst(2).allSatisfy { (48 ... 57).contains($0) }
+    }
+
+    static func parse(_ buffer: UnsafeRawBufferPointer) -> [UInt16: NetworkCounters]? {
+        var result: [UInt16: NetworkCounters] = [:]
+        var offset = 0
+        while offset < buffer.count {
+            guard buffer.count - offset >= 4 else { return nil }
+            let length = Int(buffer.loadUnaligned(fromByteOffset: offset, as: UInt16.self))
+            guard length >= 4, length <= buffer.count - offset else { return nil }
+            defer { offset += length }
+            guard buffer[offset + 3] == RTM_IFINFO2 else { continue }
+            let headerSize = MemoryLayout<if_msghdr2>.size
+            guard length >= headerSize else { return nil }
+            let message = buffer.loadUnaligned(fromByteOffset: offset, as: if_msghdr2.self)
+            guard message.ifm_addrs & RTA_IFP != 0 else { continue }
+            // RTM_IFINFO2 的首个地址是可变长度 sockaddr_dl，不能假定存在完整的 sdl_data 数组。
+            let start = offset + headerSize
+            let end = offset + length
+            guard let dataOffset = MemoryLayout<sockaddr_dl>.offset(of: \.sdl_data),
+                  let lengthOffset = MemoryLayout<sockaddr_dl>.offset(of: \.sdl_nlen),
+                  start + dataOffset <= end, buffer[start + 1] == AF_LINK else { return nil }
+            let nameStart = start + dataOffset
+            let nameEnd = nameStart + Int(buffer[start + lengthOffset])
+            let addressEnd = start + Int(buffer[start])
+            guard nameEnd <= addressEnd, addressEnd <= end else { return nil }
+            guard let name = String(bytes: buffer[nameStart ..< nameEnd], encoding: .utf8) else { return nil }
+            guard includes(name: name, flags: message.ifm_flags) else { continue }
+            result[message.ifm_index] = NetworkCounters(bytesIn: message.ifm_data.ifi_ibytes,
+                                                        bytesOut: message.ifm_data.ifi_obytes)
+        }
+        return result
     }
 }

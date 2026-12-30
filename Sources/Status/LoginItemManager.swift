@@ -1,24 +1,44 @@
+import Foundation
 import ServiceManagement
-import StatusCore
 
-/// 开机自启动（SMAppService，macOS 13+）。
-/// 注意：SMAppService.mainApp 需要签名的 .app bundle 才能真正生效；
-/// 开发期（SPM 裸可执行）register 会抛错但不崩溃，发布签名后正常（D5/M7）。
 @MainActor
-enum LoginItemManager {
-    static var isEnabled: Bool {
-        SMAppService.mainApp.status == .enabled
+protocol LoginItemService {
+    var canManage: Bool { get }
+    var status: SMAppService.Status { get }
+    func register() throws
+    func unregister() throws
+}
+
+extension LoginItemService {
+    var canManage: Bool {
+        true
+    }
+}
+
+@MainActor
+struct InstalledLoginItem: LoginItemService {
+    let url: URL
+    var canManage: Bool {
+        Self.isInstalled(url)
     }
 
-    static func setEnabled(_ enabled: Bool) {
-        do {
-            if enabled {
-                try SMAppService.mainApp.register()
-            } else {
-                try SMAppService.mainApp.unregister()
-            }
-        } catch {
-            NSLog("LoginItem toggle failed: \(error.localizedDescription)")
-        }
+    var status: SMAppService.Status {
+        canManage ? SMAppService.mainApp.status : .notFound
+    }
+
+    static func isInstalled(_ url: URL) -> Bool {
+        let path = url.standardizedFileURL.resolvingSymlinksInPath()
+        let parent = path.deletingLastPathComponent().path
+        return path.pathExtension == "app" && (parent == "/Applications" || parent == NSHomeDirectory() + "/Applications")
+    }
+
+    func register() throws {
+        guard canManage else { throw CocoaError(.fileNoSuchFile) }
+        try SMAppService.mainApp.register()
+    }
+
+    func unregister() throws {
+        guard canManage else { throw CocoaError(.fileNoSuchFile) }
+        try SMAppService.mainApp.unregister()
     }
 }

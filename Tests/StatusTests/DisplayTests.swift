@@ -1,0 +1,127 @@
+import AppKit
+@testable import Status
+import StatusCore
+import SwiftUI
+import XCTest
+
+final class DisplayTests: XCTestCase {
+    @MainActor
+    func testMenuRowsStayInsideTheirBounds() throws {
+        var settings = StatusSettings()
+        settings.hiddenItems = [.network, .memory]
+        for compact in [false, true] {
+            settings.compactMode = compact
+            let image = StatusBarItemContent(sample: nil, settings: settings).image()
+            let rep = try XCTUnwrap(image.representations.first as? NSBitmapImageRep)
+            let rows = (0 ..< rep.pixelsHigh).filter { row in
+                (0 ..< rep.pixelsWide).contains { (rep.colorAt(x: $0, y: row)?.alphaComponent ?? 0) > 0 }
+            }
+            XCTAssertTrue(rows.contains { $0 < 18 })
+            XCTAssertTrue(rows.contains { $0 > 22 })
+            XCTAssertFalse(rows.contains(0))
+            XCTAssertFalse(rows.contains(39))
+        }
+    }
+
+    @MainActor
+    func testMemoryFormatChangesMenuBarWidth() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsModel(store: SettingsStore(defaults: defaults))
+        settings.value.hiddenItems = [.network, .cpu]
+        let monitor = MonitorModel()
+        var frames: [StatusBarItemContent] = []
+        let renderer = StatusBarRenderer(monitor: monitor, settings: settings) { frames.append($0) }
+        defer { withExtendedLifetime(renderer) {} }
+        func width() -> CGFloat {
+            frames.last?.image().size.width ?? 0
+        }
+        let totalWidth = width()
+        XCTAssertLessThanOrEqual(totalWidth, 52)
+        let image = try XCTUnwrap(frames.last).image()
+        XCTAssertTrue(image.isTemplate)
+        let bitmap = try XCTUnwrap(image.representations.first as? NSBitmapImageRep)
+        XCTAssertEqual(bitmap.pixelsWide, Int(totalWidth) * 2)
+        XCTAssertEqual(bitmap.pixelsHigh, 40)
+        XCTAssertTrue((0 ..< bitmap.pixelsHigh).contains { row in
+            (0 ..< bitmap.pixelsWide).contains { (bitmap.colorAt(x: $0, y: row)?.alphaComponent ?? 0) > 0 }
+        })
+        settings.value.memoryFormat = .percent
+        XCTAssertLessThan(width(), totalWidth)
+        let percentWidth = width()
+        settings.value.memoryFormat = .usedOnly
+        XCTAssertGreaterThan(width(), percentWidth)
+        XCTAssertLessThan(width(), totalWidth)
+        settings.value.memoryFormat = .usedOfTotal
+        settings.value.memoryUnit = .mb
+        XCTAssertGreaterThan(width(), totalWidth)
+        let megabyteWidth = width()
+        settings.value.compactMode = true
+        XCTAssertLessThan(width(), megabyteWidth)
+        settings.value.memoryUnit = .autoGB
+        XCTAssertLessThan(width(), totalWidth)
+        let count = frames.count
+        settings.value.showCPUPerCore.toggle()
+        monitor.sample = Sample(cpuFraction: 0.5, memory: .zero,
+                                networkRate: NetworkRate(bytesPerSecondIn: 10, bytesPerSecondOut: 0))
+        XCTAssertEqual(frames.count, count, "不可见读数变化不应重绘")
+    }
+}
+
+extension DisplayTests {
+    @MainActor
+    func testCoreGridUsesBoundedHeightAndFollowsToggle() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsModel(store: SettingsStore(defaults: defaults))
+        let monitor = MonitorModel()
+        let power = PowerControllerViewModel(settings: settings)
+        let memory = MemoryStats(pageSize: 4096, freePages: 1_048_576, activePages: 0, inactivePages: 0,
+                                 wiredPages: 524_288, compressedPages: 262_144, internalPages: 2_359_296,
+                                 totalBytes: 17_179_869_184)
+        func panelHeight(_ count: Int) throws -> CGFloat {
+            let cores = (0 ..< count).map { Double($0 % 11) / 10 }
+            monitor.sample = Sample(cpuFraction: 0.42, coreFractions: cores, memory: memory,
+                                    networkRate: NetworkRate(bytesPerSecondIn: 1_572_864, bytesPerSecondOut: 8192))
+            let panel = DetailPanelView(monitor: monitor, settings: settings, powerController: power,
+                                        onOpenSettings: {}, onQuit: {})
+            let view = NSHostingView(rootView: panel)
+            let size = view.fittingSize
+            if settings.value.showCPUPerCore, count == 12 {
+                try capture(view, name: "CoreGrid")
+                let content = StatusBarItemContent(sample: monitor.sample, settings: settings.value)
+                let image = content.image()
+                let preview = NSImageView(frame: NSRect(origin: .zero, size: image.size))
+                preview.image = image
+                try capture(preview, name: "MenuBar")
+                try capture(NSHostingView(rootView: SettingsView(model: settings)), name: "Settings")
+            }
+            return size.height
+        }
+
+        let collapsed = try panelHeight(12)
+        settings.value.showCPUPerCore = true
+        let expanded = try panelHeight(12)
+        XCTAssertGreaterThan(expanded, collapsed)
+        XCTAssertLessThanOrEqual(try panelHeight(64) - collapsed, 90)
+        settings.value.showCPUPerCore = false
+        XCTAssertEqual(try panelHeight(12), collapsed)
+    }
+
+    @MainActor
+    private func capture(_ view: NSView, name: String) throws {
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: view.fittingSize),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = view
+        view.layoutSubtreeIfNeeded()
+        let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        let data = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+        let attachment = XCTAttachment(data: data, uniformTypeIdentifier: "public.png")
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+}

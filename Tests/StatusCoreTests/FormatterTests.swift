@@ -43,6 +43,14 @@ final class FormatterTests: XCTestCase {
         XCTAssertEqual(f.format(bytesPerSecond: 150 * 1024 * 1024), "150 MB/s")
     }
 
+    func testLargeRatesPromoteInsteadOfClippingTo999() {
+        let fastLink = 200_000_000.0
+        XCTAssertEqual(StatusBarByteRateFormatter(unit: .kbs).format(bytesPerSecond: fastLink), "191 MB/s")
+        XCTAssertEqual(StatusBarByteRateFormatter(unit: .mbps).format(bytesPerSecond: fastLink), "1.6 Gbps")
+        XCTAssertEqual(StatusBarByteRateFormatter(unit: .kbps).format(bytesPerSecond: fastLink), "1.6 Gbps")
+        XCTAssertEqual(StatusBarByteRateFormatter().format(bytesPerSecond: 2_147_483_648), "2.0 GB/s")
+    }
+
     // MARK: ByteFormatter
 
     func testByteFormatterAutoGB() {
@@ -67,7 +75,17 @@ final class FormatterTests: XCTestCase {
                               inactivePages: pages / 2, wiredPages: 0, compressedPages: 0,
                               totalBytes: total)
         let f = MemoryDisplayFormatter(format: .usedOfTotal, unit: .gb)
-        XCTAssertEqual(f.string(for: mem), "18.0 / 24.0 GB")
+        XCTAssertEqual(f.string(for: mem), "18/24G")
+    }
+
+    func testShortMemoryPairRoundsOnceAndSharesUnit() {
+        let memory = MemoryStats(pageSize: 1_048_576, freePages: 3686, activePages: 0, inactivePages: 0,
+                                 wiredPages: 0, compressedPages: 0, totalBytes: 17_179_869_184)
+        XCTAssertEqual(MemoryDisplayFormatter().string(for: memory), "12/16G")
+        XCTAssertEqual(MemoryDisplayFormatter(unit: .mb).string(for: memory), "12698/16384M")
+        let half = MemoryStats(pageSize: 1_048_576, freePages: 3584, activePages: 0, inactivePages: 0,
+                               wiredPages: 0, compressedPages: 0, totalBytes: 17_179_869_184)
+        XCTAssertEqual(MemoryDisplayFormatter().string(for: half), "13/16G")
     }
 
     func testMemoryDisplayPercent() {

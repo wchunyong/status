@@ -27,10 +27,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         statusBar = bar
 
-        // 创建采样器
-        startSampler(interval: settingsModel.value.refreshIntervalSeconds)
-
-        // 监听刷新间隔变化
+        // @Published 订阅立即发送当前间隔，首次启动也只走这里。
         refreshIntervalObserver = settingsModel.$value
             .map(\.refreshIntervalSeconds)
             .removeDuplicates()
@@ -64,12 +61,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_: Notification) {
         sampler?.stop()
+        statusBar?.shutdown()
         refreshIntervalObserver?.cancel()
         NSWorkspace.shared.notificationCenter.removeObserver(self)
     }
 
     @objc func didWake() {
         Task { await monitor.resetAfterWake() }
+    }
+
+    func applicationShouldHandleReopen(_: NSApplication, hasVisibleWindows _: Bool) -> Bool {
+        showSettings()
+        return false
     }
 
     func showSettings() {

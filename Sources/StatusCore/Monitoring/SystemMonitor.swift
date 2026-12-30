@@ -6,7 +6,7 @@ import Foundation
 /// 口径见 B2，睡眠/唤醒边界见 B4，单调时钟见 B5。
 public actor SystemMonitor {
     private var prevCPUTicks: [CPUTicks]?
-    private var prevNetwork: NetworkCounters?
+    private var networkTracker = NetworkRateTracker()
     private var prevMonotonic: Double?
 
     public init() {}
@@ -16,36 +16,23 @@ public actor SystemMonitor {
     public func sample() -> Sample {
         let now = MonotonicClock.nowSeconds()
 
-        // CPU
-        let ticks = CPUSnapshotReader.read() ?? []
-        let prevTicks = prevCPUTicks ?? ticks // 首次用自身做基线 → delta 0
-        let cpuFraction = CPUUsage.fraction(prev: prevTicks, curr: ticks)
-        prevCPUTicks = ticks
-
-        // 内存
-        let memory = MemorySnapshotReader.read() ?? .zero
-
-        // 网络
-        let network = NetworkSnapshotReader.read()
-        var rate = NetworkRate(bytesPerSecondIn: 0, bytesPerSecondOut: 0)
-        if let prevNet = prevNetwork, let prevTime = prevMonotonic {
-            let interval = now - prevTime
-            if !DeltaDecision.shouldDiscard(intervalSeconds: interval),
-               let computed = NetworkMath.rate(prev: prevNet, curr: network, intervalSeconds: interval)
-            {
-                rate = computed
-            }
-        }
-        prevNetwork = network
+        let interval = now - (prevMonotonic ?? now)
         prevMonotonic = now
 
-        return Sample(cpuFraction: cpuFraction, memory: memory, networkRate: rate)
+        let ticks = CPUSnapshotReader.read() ?? []
+        let previous = DeltaDecision.shouldDiscard(intervalSeconds: interval) ? ticks : (prevCPUTicks ?? ticks)
+        let usage = CPUUsage.usage(prev: previous, curr: ticks)
+        prevCPUTicks = ticks
+
+        let memory = MemorySnapshotReader.read() ?? .zero
+        let rate = networkTracker.update(NetworkSnapshotReader.readInterfaces(), interval: interval)
+        return Sample(cpuFraction: usage.total, coreFractions: usage.cores, memory: memory, networkRate: rate)
     }
 
     /// 睡眠唤醒后重置基线（B4）：丢弃下一次差值，避免速率尖峰。
     public func resetAfterWake() {
         prevCPUTicks = nil
-        prevNetwork = nil
+        networkTracker = NetworkRateTracker()
         prevMonotonic = nil
     }
 }

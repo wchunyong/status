@@ -19,5 +19,6 @@ let package = Package(
         // AppKit/SwiftUI 壳：状态栏、菜单、设置窗口。依赖 StatusCore。
         .executableTarget(name: "Status", dependencies: ["StatusCore"]),
         .testTarget(name: "StatusCoreTests", dependencies: ["StatusCore"]),
+        .testTarget(name: "StatusTests", dependencies: ["Status", "StatusCore"]),
     ]
 )

@@ -106,7 +106,37 @@ struct DetailPanelView: View {
                     .font(.system(size: 15, weight: .semibold, design: .rounded).monospacedDigit())
             }
             progressBar(sample?.cpuFraction ?? 0)
+            if s.showCPUPerCore {
+                coreGrid
+            }
         }
+    }
+
+    /// 保留稳定高度，超过四行时可滚动，避免高核心数的机器把底部操作挤出屏幕。
+    private var coreGrid: some View {
+        let fractions = sample?.coreFractions ?? []
+        let count = fractions.isEmpty ? ProcessInfo.processInfo.activeProcessorCount : fractions.count
+        let rows = min(4, (count + 3) / 4)
+        return ScrollView {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 4) {
+                ForEach(0 ..< count, id: \.self) { index in
+                    let value = fractions.indices.contains(index) ? percent(fractions[index]) : "—"
+                    HStack(spacing: 2) {
+                        Text("\(index + 1)").foregroundStyle(.secondary)
+                        Spacer(minLength: 1)
+                        Text(value).lineLimit(1).minimumScaleFactor(0.8)
+                    }
+                    .font(.system(size: 10).monospacedDigit())
+                    .padding(.horizontal, 4)
+                    .frame(height: 16)
+                    .background(.secondary.opacity(0.09), in: RoundedRectangle(cornerRadius: 4))
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("核心 \(index + 1)，占用 \(value)")
+                }
+            }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(height: CGFloat(rows * 20 - 4))
     }
 
     // MARK: 快捷控制

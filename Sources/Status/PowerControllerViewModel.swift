@@ -26,7 +26,13 @@ final class PowerControllerViewModel: ObservableObject {
         let newState = !isScreenAlwaysOnActive
         controller.setEnabled(newState)
         // 持久化到设置
-        settings.value.screenAlwaysOn = newState
+        settings.value.screenAlwaysOn = controller.isEnabled
+        updateState()
+    }
+
+    /// 退出仅释放运行期断言，保留下次启动时的偏好。
+    func shutdown() {
+        controller.setEnabled(false)
         updateState()
     }
 

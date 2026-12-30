@@ -17,7 +17,7 @@ public enum MemoryUnit: String, CaseIterable, Codable, Sendable {
 
 public enum MemoryFormat: String, CaseIterable, Codable, Sendable {
     case usedOnly // 12.4 GB
-    case usedOfTotal // 12.4 / 24.0 GB
+    case usedOfTotal // 12/16G
     case percent // 52%
 }
 
@@ -73,9 +73,23 @@ public struct StatusSettings: Codable, Equatable, Sendable {
         itemOrder = Self.normalizedItemOrder(itemOrder)
         hiddenItems = try c.decodeIfPresent(Set<StatusItem>.self, forKey: .hiddenItems) ?? hiddenItems
         compactMode = try c.decodeIfPresent(Bool.self, forKey: .compactMode) ?? compactMode
+        if itemOrder.allSatisfy(hiddenItems.contains), let first = itemOrder.first { hiddenItems.remove(first) }
         launchAtLogin = try c.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? launchAtLogin
         appearance = try c.decodeIfPresent(AppearanceMode.self, forKey: .appearance) ?? appearance
         screenAlwaysOn = try c.decodeIfPresent(Bool.self, forKey: .screenAlwaysOn) ?? screenAlwaysOn
+    }
+
+    public var visibleItems: [StatusItem] {
+        let items = itemOrder.filter { !hiddenItems.contains($0) }
+        return items.isEmpty ? [itemOrder.first ?? .network] : items
+    }
+
+    public mutating func setVisible(_ visible: Bool, item: StatusItem) {
+        if visible {
+            hiddenItems.remove(item)
+        } else if visibleItems.count > 1 {
+            hiddenItems.insert(item)
+        }
     }
 
     /// 某项是否在状态栏显示。

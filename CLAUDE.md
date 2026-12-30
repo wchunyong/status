@@ -15,12 +15,12 @@
 
 ## 1. 项目定位
 
-**Status** —— 常驻 macOS 菜单栏的轻量系统监控 App，实时显示网络上下行速率、内存占用、CPU 占用；点击图标弹菜单看详情、进设置。用原生技术栈做到**低占用 + 24h 稳定 + 拥抱 macOS 26（Tahoe）液态玻璃**。
+**Status** —— 常驻 macOS 菜单栏的轻量系统监控 App，实时显示网络上下行速率、内存占用、CPU 占用；点击图标打开详情浮窗、切换常亮或进设置。用原生技术栈做到**低占用 + 24h 稳定 + 拥抱 macOS 26（Tahoe）液态玻璃**。
 
-当前仓库处于**规划阶段，尚未开始编码**，现有权威信息集中在：
+当前仓库已有可运行的 SwiftPM 应用及两组 XCTest，仍需完成稳定性与正式分发验收。权威信息集中在：
 
 - `docs/PRD.md`：产品规格、目标用户、三大监控（F1 网络 / F2 内存 / F3 CPU）、设置五 Tab、菜单详情、性能预算、UI/UX、风险、附录参考实现。
-- `docs/ROADMAP.md`：技术栈、Phase 0–5 实施顺序、任务主追踪表（R-###）、依赖关系、指标×信息面矩阵、§6 待确认/风险项、§7 架构决策记录（ADR D1–D7）。
+- `docs/ROADMAP.md`：技术栈、Phase 0–5 实施顺序、任务主追踪表（R-###）、依赖关系、指标×信息面矩阵、§6 待确认/风险项、§7 架构决策记录（ADR D1–D9）。
 
 所有功能开发都必须围绕**三大核心指标 + 低占用/稳定**倒推，不允许为实现方便偏离 PRD 和 ROADMAP。Status 不是后端服务、不是 Electron 应用、不联网——这三点是不可移动的边界。
 
@@ -31,16 +31,16 @@
 目标架构按 `docs/ROADMAP.md` §1 演进，未经文档正式更新不得引入第二套语言/框架或绕过采集契约的捷径。
 
 - **语言**：Swift 6（**strict concurrency** 开启）。业务对象一律用值类型（`struct`/`enum`），跨 actor 传递的对象必须 `Sendable`。
-- **状态栏 UI**：AppKit —— `NSStatusItem` + 自定义 `NSView` 绘制文本。禁止用 SwiftUI 渲染常驻状态栏（开销与可控性都不达标）。
-- **菜单**：`NSMenu` + 自定义 `NSView` 的 `NSMenuItem`（详见 D4）。
-- **设置窗口**：SwiftUI（`@AppStorage` 持久化）。
-- **视觉材质**：`.glassEffect()`（macOS 26+）经 `GlassMaterial` 封装，旧系统回退 `.ultraThinMaterial`（详见 B7）。
+- **状态栏 UI**：AppKit `NSStatusItem.button` 承载双行模板图（D4）。保留固定列宽与资源预算约束。
+- **详情浮窗**：手动定位的 `NSPanel` + SwiftUI `DetailPanelView`，包含常亮快捷控制（D4 / D9）。
+- **设置窗口**：SwiftUI（`SettingsModel` 自动持久化）。
+- **视觉材质**：当前浮窗使用 `.regularMaterial`。R-019 若实施，`.glassEffect()`（macOS 26+）经 `GlassMaterial` 封装，旧系统回退 `.ultraThinMaterial`（详见 B7）。
 - **数据采集**：Mach Kernel API（CPU `host_processor_info`、内存 `host_statistics64`）+ `sysctl NET_RT_IFLIST2`（网络，原生 64 位 `if_data64` 计数，无 4GB 回绕）+ `ProcessInfo.processInfo.physicalMemory`（总量，等价 `sysctl hw.memsize`）。**禁止引入第三方监控库**。网络为何不用 `getifaddrs` 见 ROADMAP §7（实现改进，口径 B2 不变）。
-- **自启动**：`SMAppService.mainApp`（macOS 13+）。
+- **自启动**：`SMAppService.mainApp`（macOS 13+），系统状态为准，测试使用模拟服务（D9）。
 - **时间**：`clock_gettime(CLOCK_MONOTONIC)`（详见 B5）。
-- **持久化**：`UserDefaults` / `@AppStorage`，配置量小，不引入数据库。
+- **持久化**：`SettingsStore` / `UserDefaults`，配置量小，不引入数据库。
 - **包管理**：Swift Package Manager；**首发零三方依赖**，任何新增依赖必须在 ROADMAP ADR 记录理由。
-- **构建/分发**：Xcode（.xcodeproj 或 SwiftPM 驱动 `xcodebuild`），Debug/Release 配置；DMG + Developer ID 签名 + `notarytool` 公证（详见 D5）。
+- **构建/分发**：SwiftPM 和 `xcodebuild`，Debug/Release 配置；DMG + Developer ID 签名 + `notarytool` 公证（详见 D5）。
 - **测试体系**：TDD + 测试金字塔 + CI 提交门禁（见 §8、§9）。
 
 ---
@@ -62,18 +62,18 @@ macOS 桌面 App 没有 backend 的 `MODE=debug|prod` 切换，但有以下必�
 
 > 这些是不可违反的不变式，等同 PRD 的核心约束；流程与 review 一律引用 B 编号。
 
-- **B1 零泄漏**：所有 Mach 分配与系统句柄必须配对释放——`host_processor_info` 返回的指针 `vm_deallocate`、`mach_host_self()` 的 send right `mach_port_deallocate`、posix_spawn 的子进程 `waitpid` 收尸、argv 字符串 `free`，全部走 `defer` 兜底。网络采集用 `sysctl` + Swift 管理的 `[UInt8]` 缓冲（无需手动释放；非旧版 `getifaddrs`/`freeifaddrs` 路径）。任何新增的系统句柄同样必须有释放路径。24h 内存增长 < 5 MB（PRD §7.2）。
+- **B1 零泄漏**：所有 Mach 分配与系统句柄必须配对释放——`host_processor_info` 返回的指针 `vm_deallocate`、`mach_host_self()` 的 send right `mach_port_deallocate`、常亮断言配对 `IOPMAssertionRelease`，短生命周期资源用 `defer` 兜底，跨调用资源在关闭和析构时释放。网络采集用 `sysctl` + Swift 管理的 `[UInt8]` 缓冲（无需手动释放；非旧版 `getifaddrs`/`freeifaddrs` 路径）。任何新增的系统句柄同样必须有释放路径。24h 内存增长 < 5 MB（PRD §7.2）。
 - **B2 数据口径固定**：
   - 内存「已用」= `hw.memsize − (free_count + inactive_count) × pagesize`；
   - CPU 占用 = `busyΔ / totalΔ × 100`，`busyΔ = (user+system+nice)Δ`，`totalΔ` 含 idle；
-  - 网络速率 = 「物理接口累计字节差 / 单调时钟 Δ」。
+  - 网络速率 = 各符合 D8 的接口累计字节差 / 单调时钟 Δ，再逐方向求和。
   - 口径变更必须**先改 `docs/PRD.md` §5.1**，再改代码；禁止在代码里悄悄换算法。
 - **B3 资源预算**：RSS 稳态 < 40 MB；空闲 CPU < 1%；采样瞬时 < 2%；冷启动到图标出现 < 1s（PRD §7.1）。违反必须说明原因并记录到 ROADMAP 风险表。
 - **B4 睡眠/唤醒边界**：监听 `NSWorkspace.didWakeNotification`，唤醒后**丢弃下一次采样**并重置 Provider 缓存；检测到采样 Δ 异常（如 > 10s）的差值必须丢弃，不得参与显示。
 - **B5 单调时钟**：所有速率与时间间隔计算必须用 `clock_gettime(CLOCK_MONOTONIC)`，**禁止用 `Date()` / 墙钟时间**算 Δ（系统休眠会回跳/停滞）。
 - **B6 隐私零外联**：首发不申请网络权限，不收集、不上传任何数据，不引入任何带网络/分析/遥测的第三方依赖。外部资源（图标素材等）不联网拉取。
 - **B7 渐进增强**：部署目标 macOS 14+。所有 macOS 26+（Tahoe）新 API（`.glassEffect()` 等）必须 `if #available(macOS 26.0, *)` 包裹并提供 14+ 回退，回退集中封装在 `GlassMaterial`，不得散落硬调。
-- **B8 主线程 UI**：`NSStatusItem` / `NSView` / `NSMenu` 及其内容一律 `@MainActor`；采集在后台（`.utility` QoS 的串行队列或 `actor`），结果通过 `Sendable Sample` hop 到主线程更新 UI。禁止后台线程碰 AppKit 对象。
+- **B8 主线程 UI**：`NSStatusItem` / `NSView` / `NSPanel` 及其内容一律 `@MainActor`；采集在后台（`.utility` QoS 的串行队列或 `actor`），结果通过 `Sendable Sample` hop 到主线程更新 UI。禁止后台线程碰 AppKit 对象。
 
 ---
 
@@ -151,7 +151,7 @@ PRD §4 Decision Log 与 ROADMAP §7 ADR 共享 D 编号：**ROADMAP §7 为权�
 
 ### 8.3 测试金字塔
 
-- **单元测试 60–70%**：口径与算法是重中之重——CPU 占用率（注入 fake tick 数组算 Δ→%）、内存已用（注入 fake `vm_statistics64`）、网络 Δ 与计数回绕、物理接口过滤判定、单调时钟异常 Δ 丢弃、Formatter 单位换算（KB/s/MB/s/Kbps/Mbps/自动进位）、`AppSettings` 默认值与序列化。
+- **单元测试 60–70%**：口径与算法是重中之重——CPU 占用率（注入 fake tick 数组算 Δ→%）、内存已用（注入 fake `vm_statistics64`）、网络 Δ 与计数回绕、物理接口过滤判定、单调时钟异常 Δ 丢弃、Formatter 单位换算（KB/s/MB/s/Kbps/Mbps/自动进位）、`StatusSettings` 默认值与序列化。
 - **集成测试 20–30%**：`Sampler` 调度三个 Provider 产出 `Sample`、设置变更驱动 `Formatter` → 状态栏字符串联动、**防泄漏回归**（连续采样 N 次后 Provider 不增长内存，验证 B1）。
 - **UI / 手动 / 性能 5–10%**：状态栏渲染与排版、菜单外观、液态玻璃效果、深/浅色与刘海屏、可访问性——用手动 checklist + 截图；性能与稳定性用 XCTest metric / Instruments Allocations / 24h 老化脚本。
 
@@ -187,7 +187,7 @@ PRD §4 Decision Log 与 ROADMAP §7 ADR 共享 D 编号：**ROADMAP §7 为权�
 - 验收标准是否被自动化测试覆盖，而非只靠手测或口头描述；UI 部分手动项是否列入 checklist。
 - 是否选对测试层级，避免把本该单元测试覆盖的口径塞进手动验证。
 - 口径（B2）是否与 PRD §5.1 一致；算 Δ 是否用单调时钟（B5）。
-- 释放（B1）是否完整：Mach 指针（`vm_deallocate`）、`mach_host_self` 的 send right（`mach_port_deallocate`）、子进程（`waitpid`）、argv 字符串（`free`）、任何新句柄。
+- 释放（B1）是否完整：Mach 指针（`vm_deallocate`）、`mach_host_self` 的 send right（`mach_port_deallocate`）、常亮断言（`IOPMAssertionRelease`）、任何新句柄。
 - 并发（B8）是否正确：UI 在主线程、采集在后台、跨线程经 `Sendable`。
 - 可用性（B7）：26+ 新 API 是否 `if #available` 包裹、是否有 14+ 回退。
 - 隐私（B6）：是否引入网络/分析依赖、是否新增非必要权限。
@@ -312,18 +312,19 @@ PR 描述必须详细，至少包含：
 
 ## 15. 常用命令
 
-> 工程初始化（ROADMAP Phase 0 / R-001）后补全。占位示意：
+本地门禁脚本覆盖 SwiftLint、SwiftFormat、SwiftPM 构建和测试。§9 的 Xcode 测试需单独执行，远程 CI 尚未配置。
 
 ```bash
-open Status.xcodeproj                                 # 或用 xcodegen/SwiftPM
-xcodebuild -scheme Status -configuration Debug build  # 构建（冒烟）
-xcodebuild -scheme Status test                        # 单元 + 集成测试
-swiftlint                                             # lint
-swiftformat --lint .                                  # 格式检查
-codesign --deep --sign "Developer ID Application: ..." Status.app
-xcrun notarytool submit Status.dmg --apple-id ... --keychain-profile ...
-xcrun stapler staple Status.dmg                       # M7 公证/装订
+open Package.swift
+swift build
+swift test
+./scripts/gate.sh
+xcodebuild -scheme Status -destination 'platform=macOS' test
+swift run Status
+./scripts/package.sh  # 重建 build/Status.app，仅供本机验证，开发签名或 ad-hoc
 ```
+
+正式分发签名和公证遵循 §3 与 D5。
 
 ---
 

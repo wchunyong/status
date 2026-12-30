@@ -14,11 +14,13 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     init(settingsModel: SettingsModel) {
         let hosting = NSHostingController(rootView: SettingsView(model: settingsModel))
-        let window = NSWindow(contentViewController: hosting)
+        let size = NSSize(width: 500, height: 380)
+        hosting.view.frame.size = size
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
+                              styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
+        window.contentViewController = hosting
         window.title = "Status 设置"
-        window.styleMask = [.titled, .closable, .miniaturizable]
         window.isReleasedWhenClosed = false
-        window.setContentSize(NSSize(width: 500, height: 380))
         window.center()
         super.init()
         window.delegate = self

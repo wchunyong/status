@@ -6,18 +6,20 @@ import XCTest
 /// 这类测试验证「不崩溃 + 数值合理」，是 B1 防泄漏的冒烟回归；
 /// 真正的 24h 内存增量测量见 ROADMAP R-021（Instruments Allocations）。
 final class SystemMonitorIntegrationTests: XCTestCase {
-    func testReadersReturnPlausibleValues() {
+    func testReadersReturnPlausibleValues() throws {
         guard let mem = MemorySnapshotReader.read() else {
             return XCTFail("memory reader returned nil")
         }
         XCTAssertGreaterThan(mem.totalBytes, 0)
         XCTAssertEqual(mem.pageSize, UInt64(getpagesize()))
 
-        let net1 = NetworkSnapshotReader.read()
-        let net2 = NetworkSnapshotReader.read()
-        // 累计计数单调不减（64 位计数，除非接口重置）
-        XCTAssertGreaterThanOrEqual(net2.bytesIn, net1.bytesIn)
-        XCTAssertGreaterThanOrEqual(net2.bytesOut, net1.bytesOut)
+        let first = try XCTUnwrap(NetworkSnapshotReader.readInterfaces())
+        let second = try XCTUnwrap(NetworkSnapshotReader.readInterfaces())
+        for (index, counters) in second {
+            guard let previous = first[index] else { continue }
+            XCTAssertGreaterThanOrEqual(counters.bytesIn, previous.bytesIn)
+            XCTAssertGreaterThanOrEqual(counters.bytesOut, previous.bytesOut)
+        }
 
         guard let cpu = CPUSnapshotReader.read() else {
             return XCTFail("cpu reader returned nil")
@@ -46,6 +48,7 @@ final class SystemMonitorIntegrationTests: XCTestCase {
         _ = await monitor.sample()
         await monitor.resetAfterWake()
         let after = await monitor.sample() // 重置后等同「首次」
+        XCTAssertTrue(after.coreFractions.allSatisfy { $0 == 0 })
         XCTAssertEqual(after.networkRate.bytesPerSecondIn, 0)
         XCTAssertEqual(after.networkRate.bytesPerSecondOut, 0)
     }

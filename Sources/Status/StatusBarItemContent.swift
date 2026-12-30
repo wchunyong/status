@@ -1,112 +1,133 @@
+import AppKit
+import CoreText
 import StatusCore
-import SwiftUI
 
-/// 状态栏项内容（三模块两行样式）。
-///
-/// 用户偏好：小、方体（默认 SF Pro）、无彩色、保留文字标签。
-/// 每个模块固定宽度，避免网络速率变宽时把右侧 CPU 顶出截断。
-struct StatusBarItemContent: View {
-    @ObservedObject var monitor: MonitorModel
-    @ObservedObject var settings: SettingsModel
-    let onClick: () -> Void
-
-    private enum Layout {
-        static let itemSpacing: CGFloat = 10
-        static let networkWidth: CGFloat = 65
-        static let percentWidth: CGFloat = 30
-        static let rowSpacing: CGFloat = -1
-        static let networkLeadingInset: CGFloat = 5
-        static let arrowWidth: CGFloat = 14
-        static let arrowTextSpacing: CGFloat = 3
-        static let primaryFontSize: CGFloat = 9.5
-        static let secondaryFontSize: CGFloat = 7.5
-        static let networkFontSize: CGFloat = 8.5
-        static let arrowFontSize: CGFloat = 7.5
-        // 紧凑模式尺寸
-        static let compactPrimaryFontSize: CGFloat = 8.0
-        static let compactSecondaryFontSize: CGFloat = 6.5
-        static let compactNetworkFontSize: CGFloat = 7.0
-        static let compactPercentWidth: CGFloat = 26
+/// 仅保留菜单栏可见的数据。逐核、明细和未显示的小数变化不触发重绘。
+struct StatusBarItemContent: Equatable {
+    struct Column: Equatable {
+        let top: String
+        let bottom: String
+        let width: CGFloat
+        let isNetwork: Bool
     }
 
-    private var sample: Sample? {
-        monitor.sample
-    }
+    let columns: [Column]
+    let compact: Bool
 
-    private var s: StatusSettings {
-        settings.value
-    }
-
-    var body: some View {
-        Button(action: onClick) {
-            HStack(alignment: .center, spacing: Layout.itemSpacing) {
-                ForEach(visibleItems, id: \.self) { item in
-                    module(for: item)
+    init(sample: Sample?, settings: StatusSettings) {
+        let small = settings.compactMode
+        compact = small
+        let percentWidth: CGFloat = small ? 26 : 30
+        columns = settings.visibleItems.map { item in
+            switch item {
+            case .network:
+                let formatter = StatusBarByteRateFormatter(unit: settings.networkUnit)
+                let up = formatter.format(bytesPerSecond: sample?.networkRate.bytesPerSecondOut ?? 0)
+                let down = formatter.format(bytesPerSecond: sample?.networkRate.bytesPerSecondIn ?? 0)
+                let arrows = settings.showNetworkArrows
+                // 按常用读数给网速和百分比列留同样的左右余量，关闭箭头时收回占位。
+                let bits = settings.networkUnit == .kbps || settings.networkUnit == .mbps
+                let rateWidth: CGFloat = small ? (bits ? 35 : 32) : (bits ? 40 : 36)
+                let width = rateWidth + (arrows ? 12 : 0)
+                return Column(top: arrows ? "↑ " + up : up.trimmingCharacters(in: .whitespaces),
+                              bottom: arrows ? "↓ " + down : down.trimmingCharacters(in: .whitespaces),
+                              width: width, isNetwork: true)
+            case .memory:
+                let formatter = MemoryDisplayFormatter(format: settings.memoryFormat, unit: settings.memoryUnit)
+                let width: CGFloat
+                switch settings.memoryFormat {
+                case .percent: width = percentWidth
+                case .usedOnly: width = settings.memoryUnit == .mb ? (small ? 48 : 58) : (small ? 36 : 44)
+                case .usedOfTotal: width = settings.memoryUnit == .mb ? (small ? 72 : 84) : (small ? 40 : 48)
                 }
+                return Column(top: formatter.string(for: sample?.memory ?? .zero),
+                              bottom: "MEM", width: width, isNetwork: false)
+            case .cpu:
+                return Column(top: PercentFormatter().format(fraction: sample?.cpuFraction ?? 0),
+                              bottom: "CPU", width: percentWidth, isNetwork: false)
             }
-            .fontDesign(.default)
-            .foregroundStyle(Color(nsColor: .labelColor))
-            .fixedSize()
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
     }
 
-    private var visibleItems: [StatusItem] {
-        s.itemOrder.filter { s.isVisible($0) }
+    var accessibilityText: String {
+        columns.map { column in
+            if column.isNetwork { return "上行 \(column.top)，下行 \(column.bottom)" }
+            return "\(column.bottom) \(column.top)"
+        }.joined(separator: "，")
     }
 
-    @ViewBuilder
-    private func module(for item: StatusItem) -> some View {
-        switch item {
-        case .network:
-            VStack(alignment: .leading, spacing: Layout.rowSpacing) {
-                rateRow(symbol: "↑", bps: sample?.networkRate.bytesPerSecondOut ?? 0)
-                rateRow(symbol: "↓", bps: sample?.networkRate.bytesPerSecondIn ?? 0)
+    private var gap: CGFloat {
+        compact ? 5 : 7
+    }
+
+    var imageSize: NSSize {
+        let width = columns.reduce(0) { $0 + $1.width } + CGFloat(max(0, columns.count - 1)) * gap
+        return NSSize(width: max(1, width), height: 20)
+    }
+
+    /// 标准按钮使用黑色透明模板，系统负责高亮和深浅色适配。
+    @MainActor
+    func image() -> NSImage {
+        let size = imageSize
+        // AppKit 会为不同菜单栏副本取图。每次内容变化只栅格化一次。
+        guard let bitmap = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: Int(size.width) * 2, pixelsHigh: Int(size.height) * 2,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+        ), let context = NSGraphicsContext(bitmapImageRep: bitmap) else {
+            return NSImage(size: size)
+        }
+        let graphics = context.cgContext
+        graphics.scaleBy(x: 2, y: 2)
+        graphics.clear(CGRect(origin: .zero, size: size))
+        var x: CGFloat = 0
+        for column in columns {
+            let topSize: CGFloat = column.isNetwork ? (compact ? 7.5 : 8.5) : (compact ? 8 : 9.5)
+            let bottomSize: CGFloat = column.isNetwork ? topSize : (compact ? 6.5 : 7.5)
+            let top = Row(column.top, size: topSize, network: column.isNetwork)
+            let bottom = Row(column.bottom, size: bottomSize, network: column.isNetwork)
+            // 网速两行作为一组居中，使箭头共用左边界。其他指标逐行居中。
+            let groupWidth = column.isNetwork ? max(top.width, bottom.width) : nil
+            top.draw(in: graphics, at: CGPoint(x: x, y: 14.5), width: column.width, groupWidth: groupWidth)
+            bottom.draw(in: graphics, at: CGPoint(x: x, y: 5), width: column.width, groupWidth: groupWidth)
+            x += column.width + gap
+        }
+        bitmap.size = size
+        let image = NSImage(size: size)
+        image.addRepresentation(bitmap)
+        image.isTemplate = true
+        return image
+    }
+
+    private struct Row {
+        let line: CTLine
+        let width: CGFloat
+        let capHeight: CGFloat
+
+        init(_ string: String, size: CGFloat, network: Bool) {
+            let font = NSFont.monospacedDigitSystemFont(ofSize: size, weight: network ? .medium : .semibold)
+            let text = NSAttributedString(string: string, attributes: [.font: font, .foregroundColor: NSColor.black])
+            line = CTLineCreateWithAttributedString(text)
+            width = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+            capHeight = font.capHeight
+        }
+
+        func draw(in context: CGContext, at point: CGPoint, width available: CGFloat, groupWidth: CGFloat?) {
+            let measured = groupWidth ?? width
+            let x = point.x + max(0, available - measured) / 2
+            let y = ((point.y - capHeight / 2) * 2).rounded() / 2
+            context.textMatrix = .identity
+            if width > available {
+                // 只压缩超宽读数，保留两行字号高度和箭头左边界。
+                context.saveGState()
+                context.translateBy(x: x, y: y)
+                context.scaleBy(x: available / width, y: 1)
+                context.textPosition = .zero
+            } else {
+                context.textPosition = CGPoint(x: x, y: y)
             }
-            .frame(width: Layout.networkWidth, alignment: .leading)
-        case .memory:
-            percentModule(sample?.memory.usedFraction ?? 0, label: "MEM")
-        case .cpu:
-            percentModule(sample?.cpuFraction ?? 0, label: "CPU")
+            CTLineDraw(line, context)
+            if width > available { context.restoreGState() }
         }
-    }
-
-    private func rateRow(symbol: String, bps: Double) -> some View {
-        let fontSize = s.compactMode ? Layout.compactNetworkFontSize : Layout.networkFontSize
-        let arrowFontSize = s.compactMode ? Layout.arrowFontSize * 0.85 : Layout.arrowFontSize
-
-        return HStack(alignment: .firstTextBaseline, spacing: Layout.arrowTextSpacing) {
-            // 显示方向箭头（根据设置）
-            if s.showNetworkArrows {
-                Text(symbol)
-                    .font(.system(size: arrowFontSize, weight: .regular))
-                    .frame(width: Layout.arrowWidth, alignment: .center)
-            }
-            Text(StatusBarByteRateFormatter(unit: s.networkUnit).format(bytesPerSecond: bps))
-                .font(.system(size: fontSize, weight: .medium))
-                .monospacedDigit()
-                .lineLimit(1)
-                .minimumScaleFactor(0.9)
-        }
-        .padding(.leading, s.showNetworkArrows ? Layout.networkLeadingInset : 0)
-    }
-
-    private func percentModule(_ fraction: Double, label: String) -> some View {
-        let primarySize = s.compactMode ? Layout.compactPrimaryFontSize : Layout.primaryFontSize
-        let secondarySize = s.compactMode ? Layout.compactSecondaryFontSize : Layout.secondaryFontSize
-        let width = s.compactMode ? Layout.compactPercentWidth : Layout.percentWidth
-
-        return VStack(spacing: Layout.rowSpacing) {
-            Text("\(Int((fraction * 100).rounded()))%")
-                .font(.system(size: primarySize, weight: .semibold))
-                .monospacedDigit()
-                .lineLimit(1)
-                .minimumScaleFactor(0.9)
-            Text(label)
-                .font(.system(size: secondarySize, weight: .bold))
-                .lineLimit(1)
-        }
-        .frame(width: width)
     }
 }
