@@ -7,8 +7,11 @@ struct SessionDeadline {
 
     func waitMilliseconds(at now: Double) -> Int32 {
         let elapsed = now - start
-        let remaining = Double(FanIdentity.sessionSeconds) - elapsed
-        guard elapsed.isFinite, elapsed >= 0, remaining > 0 else { return 0 }
+        guard elapsed.isFinite, elapsed >= 0 else { return 0 }
+        // Daily operation still requires both peers to renew on every tick.
+        guard let limit = FanIdentity.sessionSeconds else { return 2000 }
+        let remaining = Double(limit) - elapsed
+        guard remaining > 0 else { return 0 }
         return Int32(min(2, remaining) * 1000)
     }
 }
@@ -16,11 +19,14 @@ struct SessionDeadline {
 struct SessionCurve {
     let low: Float
     let high: Float
+    private let fixedRPM: Float?
     private var hot = false
     private var prior: (time: Double, mean: Float)?
     private var lastWrite: (time: Double, rpm: Float)?
 
-    init(low: Int, high: Int) throws {
+    init(low: Int, high: Int, fixedRPM: Int = 0) throws {
+        guard fixedRPM == 0 || (1350 ... 2500).contains(fixedRPM) else { throw ProbeError("Invalid fixed speed") }
+        self.fixedRPM = fixedRPM == 0 ? nil : Float(fixedRPM)
         guard (40 ... 55).contains(low), (75 ... 90).contains(high) else { throw ProbeError("Invalid thresholds") }
         self.low = Float(low)
         self.high = Float(high)
@@ -40,8 +46,11 @@ struct SessionCurve {
         let linear = 1000 + 3900 * (filtered - low) / (high - low)
         let reduction = min(180, max(0, (2300 - linear) * 0.6))
         hot = peak >= (hot ? 67 : 70)
-        let rpm: Float = hot ? 2500 : min(2500, max(1350, (linear - reduction).rounded()))
-        if let lastWrite, time - lastWrite.time < 4 || abs(rpm - lastWrite.rpm) < 100 { return nil }
+        let normal = fixedRPM ?? min(2500, max(1350, (linear - reduction).rounded()))
+        let rpm: Float = hot ? 2500 : normal
+        // A fixed target must be restored even if only 50 RPM below the hot override.
+        let deadband: Float = fixedRPM == nil && !hot ? 100 : 1
+        if let lastWrite, time - lastWrite.time < 4 || abs(rpm - lastWrite.rpm) < deadband { return nil }
         lastWrite = (time, rpm)
         return rpm
     }

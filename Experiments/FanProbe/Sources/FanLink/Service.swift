@@ -2,19 +2,19 @@ import Foundation
 import Security
 
 @objc public protocol FanService {
-    func run(low: Int, high: Int, channel: FileHandle, reply: @escaping @Sendable (Bool) -> Void)
+    func run(low: Int, high: Int, fixedRPM: Int, channel: FileHandle, reply: @escaping @Sendable (Bool) -> Void)
 }
 
 public enum FanIdentity {
     #if FAN_LOCAL_STATUS
         public static let app = "com.wchunyong.status"
-        public static let sessionSeconds = 180
+        public static let sessionSeconds: Int? = nil
     #elseif FAN_QUALIFICATION
         public static let app = "com.wchunyong.status.fanlab.trial6"
-        public static let sessionSeconds = 180
+        public static let sessionSeconds: Int? = 180
     #else
         public static let app = "com.wchunyong.status.fanlab"
-        public static let sessionSeconds = 60
+        public static let sessionSeconds: Int? = 60
     #endif
     public static let watch = app + ".watch"
     public static let helper = app + ".helper"

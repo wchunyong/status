@@ -6,7 +6,7 @@ final class DeadlineTests: XCTestCase {
     func testValidationIsIsolatedFromStandardLab() {
         #if FAN_LOCAL_STATUS
             XCTAssertEqual(FanIdentity.app, "com.wchunyong.status")
-            XCTAssertEqual(FanIdentity.sessionSeconds, 180)
+            XCTAssertNil(FanIdentity.sessionSeconds)
         #elseif FAN_QUALIFICATION
             XCTAssertEqual(FanIdentity.app, "com.wchunyong.status.fanlab.trial6")
             XCTAssertEqual(FanIdentity.sessionSeconds, 180)
@@ -20,7 +20,8 @@ final class DeadlineTests: XCTestCase {
 
     func testLastWaitNeverExtendsSessionAndInvalidTimesStop() {
         let deadline = SessionDeadline(start: 900)
-        let end = 900 + Double(FanIdentity.sessionSeconds)
+        guard let seconds = FanIdentity.sessionSeconds else { return }
+        let end = 900 + Double(seconds)
         XCTAssertEqual(deadline.waitMilliseconds(at: 900), 2000)
         XCTAssertEqual(deadline.waitMilliseconds(at: end - 0.125), 125)
         XCTAssertEqual(deadline.waitMilliseconds(at: end - 0.0002), 0)

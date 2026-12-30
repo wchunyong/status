@@ -2,6 +2,22 @@ import AppKit
 import CoreText
 import StatusCore
 
+struct FanReading: Equatable {
+    static let unavailable = FanReading(mean: nil, rpm: nil)
+    let mean: Float?
+    let rpm: Float?
+
+    var temperature: String {
+        guard let mean, (5 ... 120).contains(mean) else { return "—°C" }
+        return "\(Int(mean.rounded()))°C"
+    }
+
+    var speed: String {
+        guard let rpm, (0 ... 6000).contains(rpm) else { return "— RPM" }
+        return "\(Int(rpm.rounded())) RPM"
+    }
+}
+
 /// 仅保留菜单栏可见的数据。逐核、明细和未显示的小数变化不触发重绘。
 struct StatusBarItemContent: Equatable {
     struct Column: Equatable {
@@ -9,16 +25,17 @@ struct StatusBarItemContent: Equatable {
         let bottom: String
         let width: CGFloat
         let isNetwork: Bool
+        var isFan = false
     }
 
     let columns: [Column]
     let compact: Bool
 
-    init(sample: Sample?, settings: StatusSettings) {
+    init(sample: Sample?, settings: StatusSettings, fan: FanReading? = nil) {
         let small = settings.compactMode
         compact = small
         let percentWidth: CGFloat = small ? 26 : 30
-        columns = settings.visibleItems.map { item in
+        var items: [Column] = settings.visibleItems.map { item in
             switch item {
             case .network:
                 let formatter = StatusBarByteRateFormatter(unit: settings.networkUnit)
@@ -47,10 +64,15 @@ struct StatusBarItemContent: Equatable {
                               bottom: "CPU", width: percentWidth, isNetwork: false)
             }
         }
+        if let fan {
+            items.append(Column(top: fan.temperature, bottom: fan.speed, width: small ? 41 : 48, isNetwork: false, isFan: true))
+        }
+        columns = items
     }
 
     var accessibilityText: String {
         columns.map { column in
+            if column.isFan { return "CPU 温度 \(column.top)，风扇 \(column.bottom)" }
             if column.isNetwork { return "上行 \(column.top)，下行 \(column.bottom)" }
             return "\(column.bottom) \(column.top)"
         }.joined(separator: "，")
@@ -83,7 +105,8 @@ struct StatusBarItemContent: Equatable {
         var x: CGFloat = 0
         for column in columns {
             let topSize: CGFloat = column.isNetwork ? (compact ? 7.5 : 8.5) : (compact ? 8 : 9.5)
-            let bottomSize: CGFloat = column.isNetwork ? topSize : (compact ? 6.5 : 7.5)
+            let labelSize: CGFloat = column.isFan ? (compact ? 7 : 8) : (compact ? 6.5 : 7.5)
+            let bottomSize = column.isNetwork ? topSize : labelSize
             let top = Row(column.top, size: topSize, network: column.isNetwork)
             let bottom = Row(column.bottom, size: bottomSize, network: column.isNetwork)
             // 网速两行作为一组居中，使箭头共用左边界。其他指标逐行居中。

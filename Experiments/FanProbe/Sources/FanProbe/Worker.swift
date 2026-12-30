@@ -6,8 +6,8 @@ private func clockSeconds() -> Double {
     Double(clock_gettime_nsec_np(CLOCK_MONOTONIC)) / 1e9
 }
 
-func runWorker(id: UUID, link: FanLink, low: Int, high: Int) throws {
-    let curve = try SessionCurve(low: low, high: high)
+func runWorker(id: UUID, link: FanLink, low: Int, high: Int, fixedRPM: Int = 0) throws {
+    let curve = try SessionCurve(low: low, high: high, fixedRPM: fixedRPM)
     let smc = try SMC()
     let reader = try FanReader(smc)
     try withWatch { watch in

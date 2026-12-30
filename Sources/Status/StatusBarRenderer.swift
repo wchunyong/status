@@ -9,7 +9,7 @@ final class StatusBarRenderer {
 
     init(monitor: MonitorModel, settings: SettingsModel, render: @escaping (StatusBarItemContent) -> Void) {
         observer = monitor.$sample.combineLatest(settings.$value)
-            .map { StatusBarItemContent(sample: $0, settings: $1) }
+            .map { [weak monitor] in StatusBarItemContent(sample: $0, settings: $1, fan: monitor?.fan) }
             .removeDuplicates()
             .sink(receiveValue: render)
     }

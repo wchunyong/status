@@ -30,7 +30,7 @@ final class StatusBarManager: NSObject {
         self.settingsModel = settingsModel
         self.monitorModel = monitorModel
         powerControllerViewModel = PowerControllerViewModel(settings: settingsModel)
-        let initial = StatusBarItemContent(sample: monitorModel.sample, settings: settingsModel.value)
+        let initial = StatusBarItemContent(sample: monitorModel.sample, settings: settingsModel.value, fan: monitorModel.fan)
         statusItem = NSStatusBar.system.statusItem(withLength: initial.imageSize.width + Layout.buttonPadding)
         super.init()
         // macOS 27 首次布局期间访问 button 会触发 AppKit 递归布局。

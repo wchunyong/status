@@ -14,6 +14,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var refreshIntervalObserver: AnyCancellable?
 
     func applicationDidFinishLaunching(_: Notification) {
+        #if FAN_LOCAL_STATUS
+            monitorModel.fan = .unavailable
+            FanLabModel.shared.refreshIfChanged()
+        #endif
         // 状态栏 + 下拉浮窗
         let bar = StatusBarManager(settingsModel: settingsModel, monitorModel: monitorModel)
         bar.onOpenSettings = { [weak self] in self?.showSettings() }
@@ -52,6 +56,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let mon = monitor
         let sampler = Sampler(interval: interval, monitor: mon) { [weak model] sample in
             Task { @MainActor in
+                #if FAN_LOCAL_STATUS
+                    let fan = FanLabModel.shared
+                    await fan.tick()
+                    model?.fan = fan.reading
+                #endif
                 model?.sample = sample
             }
         }
@@ -66,7 +75,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     #if FAN_LAB
         @objc private func stopFan() {
-            FanLabModel.shared.stop()
+            FanLabModel.shared.suspend()
         }
     #endif
 
@@ -82,7 +91,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func didWake() {
         #if FAN_LAB
-            stopFan()
+            FanLabModel.shared.wake()
         #endif
         Task { await monitor.resetAfterWake() }
     }

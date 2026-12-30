@@ -96,6 +96,14 @@ extension DisplayTests {
                 let preview = NSImageView(frame: NSRect(origin: .zero, size: image.size))
                 preview.image = image
                 try capture(preview, name: "MenuBar")
+                var display = settings.value
+                display.memoryFormat = .percent
+                display.itemOrder = [.network, .cpu, .memory]
+                let bar = StatusBarItemContent(sample: monitor.sample, settings: display,
+                                               fan: FanReading(mean: 52.3, rpm: 1001))
+                let live = Image(nsImage: bar.image()).renderingMode(.template)
+                    .foregroundStyle(.white).padding(8).background(Color(white: 0.13))
+                try capture(NSHostingView(rootView: live), name: "FanMenu")
                 try capture(NSHostingView(rootView: SettingsView(model: settings)), name: "Settings")
             }
             return size.height
@@ -174,8 +182,8 @@ extension DisplayTests {
         func testFanTabDefaultsAndSize() throws {
             let state = FanLabModel()
             XCTAssertFalse(state.running)
-            XCTAssertEqual(state.low, 49)
-            XCTAssertEqual(state.high, 90)
+            XCTAssertEqual(state.draft.low, 49)
+            XCTAssertEqual(state.draft.high, 90)
             XCTAssertFalse(state.canStart)
             state.apply(FanSample(mode: 1, rpm: 1420, target: 1410, mean: 55.32, peak: 58))
             XCTAssertFalse(state.canStart)
@@ -184,6 +192,11 @@ extension DisplayTests {
             let content = FanLabView(model: state).frame(width: 500, height: 320)
             let view = NSHostingView(rootView: content.background(Color(nsColor: .windowBackgroundColor)))
             try capture(view, name: "FanLab")
+            for mode in [FanMode.temperature, .fixed] {
+                state.draft.mode = mode
+                let page = FanLabView(model: state).frame(width: 500, height: 320)
+                try capture(NSHostingView(rootView: page.background(Color(nsColor: .windowBackgroundColor))), name: mode.rawValue)
+            }
             state.apply(nil)
             XCTAssertFalse(state.canStart)
         }

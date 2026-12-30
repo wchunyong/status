@@ -79,12 +79,12 @@ final class FanDaemon: NSObject, NSXPCListenerDelegate, FanService, Sendable {
         }
     }
 
-    func run(low: Int, high: Int, channel: FileHandle, reply: @escaping @Sendable (Bool) -> Void) {
+    func run(low: Int, high: Int, fixedRPM: Int, channel: FileHandle, reply: @escaping @Sendable (Bool) -> Void) {
         guard let link = try? FanLink(channel: channel), gate.begin(link) else { return reply(false) }
         DispatchQueue.global(qos: .utility).async { [self] in
             let id = UUID()
             do {
-                try runWorker(id: id, link: link, low: low, high: high)
+                try runWorker(id: id, link: link, low: low, high: high, fixedRPM: fixedRPM)
                 reply(true)
             } catch {
                 #if FAN_QUALIFICATION
