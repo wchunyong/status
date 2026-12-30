@@ -4,7 +4,11 @@
 // tools-version 6.0 → 默认 Swift 6 语言模式（strict concurrency）。
 // per-target 语言模式 API 在本工具链不稳定，故不显式声明；B8 并发正确性
 // 靠 @MainActor / actor / Sendable 在代码层保证（详见 CLAUDE.md §4 B8）。
+import Foundation
 import PackageDescription
+
+let fanLab = ProcessInfo.processInfo.environment["STATUS_FAN_LAB"] == "1"
+let labFlags: [SwiftSetting] = fanLab ? [.define("FAN_LAB")] : []
 
 let package = Package(
     name: "Status",
@@ -17,8 +21,9 @@ let package = Package(
         // 纯逻辑库：采集口径、格式化、设置模型。可被 swift test 完整覆盖。
         .target(name: "StatusCore"),
         // AppKit/SwiftUI 壳：状态栏、菜单、设置窗口。依赖 StatusCore。
-        .executableTarget(name: "Status", dependencies: ["StatusCore"]),
+        .executableTarget(name: "Status", dependencies: fanLab ? ["StatusCore", "FanLink"] : ["StatusCore"],
+                          swiftSettings: labFlags),
         .testTarget(name: "StatusCoreTests", dependencies: ["StatusCore"]),
-        .testTarget(name: "StatusTests", dependencies: ["Status", "StatusCore"]),
-    ]
+        .testTarget(name: "StatusTests", dependencies: ["Status", "StatusCore"], swiftSettings: labFlags),
+    ] + (fanLab ? [.target(name: "FanLink", path: "Experiments/FanProbe/Sources/FanLink")] : [])
 )

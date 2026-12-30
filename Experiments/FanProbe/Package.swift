@@ -5,7 +5,8 @@ let package = Package(
     name: "FanProbe",
     platforms: [.macOS(.v14)],
     targets: [
-        .executableTarget(name: "FanProbe"),
-        .testTarget(name: "FanProbeTests", dependencies: ["FanProbe"]),
+        .target(name: "FanLink"),
+        .executableTarget(name: "FanProbe", dependencies: ["FanLink"]),
+        .testTarget(name: "FanProbeTests", dependencies: ["FanProbe", "FanLink"]),
     ]
 )

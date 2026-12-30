@@ -47,13 +47,15 @@ extension SMC: FanIO {
 func run() throws {
     let smc = try SMC()
     let args = Array(CommandLine.arguments.dropFirst())
-    print("seconds,mode,actual,target,meanC,peakC,curve")
-    if args == ["--pulse"] || args == ["--curve"] || args == ["--sequence"] {
+    let session = args.first == "--guard" || args.first == "--worker"
+    if !session { print("seconds,mode,actual,target,meanC,peakC,curve") }
+    if session || args == ["--pulse"] || args == ["--curve"] || args == ["--sequence"] {
         var model = [CChar](repeating: 0, count: 64)
         var length = model.count
         guard sysctlbyname("hw.model", &model, &length, nil, 0) == 0,
               String(bytes: model.prefix(while: { $0 != 0 }).map { UInt8(bitPattern: $0) }, encoding: .utf8) == "Mac16,10",
               ProcessInfo.processInfo.thermalState == .nominal else { throw ProbeError("Host check failed") }
+        if session { return try runSession(smc, arguments: args) }
         // 避免短促的终端断开中断自动交还。每段最长取样 15 秒，外层控制器仍负责兜底。
         for code in [SIGINT, SIGHUP, SIGTERM, SIGPIPE] {
             signal(code, SIG_IGN)
@@ -90,6 +92,6 @@ func run() throws {
 do {
     try run()
 } catch {
-    print("ERROR: \(error)")
+    FileHandle.standardError.write(Data("ERROR: \(error)\n".utf8))
     exit(1)
 }

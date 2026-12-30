@@ -13,6 +13,9 @@ struct SettingsView: View {
         case memory = "内存"
         case cpu = "CPU"
         case display = "显示"
+        #if FAN_LAB
+            case fan = "风扇"
+        #endif
     }
 
     @State private var page = Page.general
@@ -44,6 +47,9 @@ struct SettingsView: View {
             case .memory: memory
             case .cpu: cpuTab
             case .display: display
+            #if FAN_LAB
+                case .fan: FanLabView(model: FanLabModel())
+            #endif
             }
         }
         .frame(width: 500, height: 380)
