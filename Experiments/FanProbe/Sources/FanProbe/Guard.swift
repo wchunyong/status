@@ -22,7 +22,9 @@ func restorePending(_ id: UUID?) throws {
 func serviceExecutablePath() throws -> String {
     var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
     let length = proc_pidpath(getpid(), &buffer, UInt32(buffer.count))
-    guard length > 0, length < buffer.count, let path = String(validatingCString: buffer) else {
+    guard length > 0, length < buffer.count,
+          let path = String(bytes: buffer.prefix(Int(length)).map { UInt8(bitPattern: $0) }, encoding: .utf8)
+    else {
         throw ProbeError("Missing service executable")
     }
     return path
@@ -45,19 +47,12 @@ func watchExecutable(at path: String) throws -> URL {
 /// No watchdog survives a session. Never wait indefinitely for a stopped child.
 func withWatch<T>(_ body: (FanLink) throws -> T) throws -> T {
     let (peer, endpoint) = try FanLink.pair()
-    let child = Process()
-    child.executableURL = try watchExecutable(at: serviceExecutablePath())
-    child.standardInput = endpoint
-    child.arguments = [String(getpid())]
-    let exited = DispatchSemaphore(value: 0)
-    child.terminationHandler = { _ in exited.signal() }
-    try child.run()
-    try? endpoint.close()
+    let executable = try watchExecutable(at: serviceExecutablePath())
+    let pid = try WatchChild.spawn(path: executable.path, input: endpoint.fileDescriptor)
     defer {
         peer.stop()
-        if exited.wait(timeout: .now() + .milliseconds(250)) == .timedOut, child.isRunning {
-            kill(child.processIdentifier, SIGKILL)
-        }
+        WatchChild.reap(pid)
     }
+    try endpoint.close()
     return try body(peer)
 }

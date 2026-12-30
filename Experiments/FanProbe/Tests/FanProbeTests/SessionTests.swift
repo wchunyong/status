@@ -5,12 +5,12 @@ import XCTest
 final class SessionTests: XCTestCase {
     func testCurveSuppressesJitterAndReactsFasterToHeat() throws {
         var curve = try SessionCurve(low: 49, high: 90)
-        XCTAssertEqual(try curve.update(mean: 55, at: 0), 1571)
-        XCTAssertNil(try curve.update(mean: 56, at: 2))
-        let raised = try XCTUnwrap(curve.update(mean: 72, at: 4))
+        XCTAssertEqual(try curve.update(mean: 55, peak: 55, at: 0), 1391)
+        XCTAssertNil(try curve.update(mean: 56, peak: 56, at: 2))
+        let raised = try XCTUnwrap(curve.update(mean: 72, peak: 72, at: 4))
         XCTAssertEqual(raised, 2500)
-        XCTAssertNil(try curve.update(mean: 50, at: 6))
-        let lowered = try XCTUnwrap(curve.update(mean: 50, at: 8))
+        XCTAssertNil(try curve.update(mean: 50, peak: 50, at: 6))
+        let lowered = try XCTUnwrap(curve.update(mean: 50, peak: 50, at: 8))
         XCTAssertLessThan(lowered, raised)
         XCTAssertGreaterThan(lowered, 1350)
     }
@@ -19,10 +19,10 @@ final class SessionTests: XCTestCase {
         XCTAssertThrowsError(try SessionCurve(low: 60, high: 65))
         XCTAssertThrowsError(try SessionCurve(low: 49, high: 100))
         var curve = try SessionCurve(low: 52, high: 85)
-        XCTAssertEqual(try curve.update(mean: 45, at: 0), 1350)
-        XCTAssertThrowsError(try curve.update(mean: .nan, at: 2))
-        XCTAssertThrowsError(try curve.update(mean: 59, at: 9))
-        XCTAssertThrowsError(try curve.update(mean: 59, at: -1))
+        XCTAssertEqual(try curve.update(mean: 45, peak: 45, at: 0), 1350)
+        XCTAssertThrowsError(try curve.update(mean: .nan, peak: .nan, at: 2))
+        XCTAssertThrowsError(try curve.update(mean: 59, peak: 59, at: 9))
+        XCTAssertThrowsError(try curve.update(mean: 59, peak: 59, at: -1))
     }
 
     func testRecoveryIgnoresThermometryAndRetries() throws {

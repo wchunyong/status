@@ -47,7 +47,7 @@ private struct Worker {
             try watch.pulse()
             let now = clockSeconds()
             guard deadline.waitMilliseconds(at: now) > 0 else { return }
-            let next = try curve.update(mean: mean, at: now)
+            let next = try curve.update(mean: mean, peak: sample.peak, at: now)
             if !armed {
                 guard try smc.byte("F0Md") == 0 else { throw ProbeError("New owner") }
                 try SessionLock.arm(lock, id: id)

@@ -59,7 +59,7 @@ final class RecoveryTests: XCTestCase {
                 try client.renew()
                 try worker.expectRenewal()
                 try monitor.pulse()
-                rpm = try curve.update(mean: mean, at: Double(tick * 2)) ?? rpm
+                rpm = try curve.update(mean: mean, peak: mean, at: Double(tick * 2)) ?? rpm
                 guard (1350 ... 2500).contains(rpm) else { return XCTFail("Limit exceeded") }
                 samples += 1
             }

@@ -16,6 +16,7 @@ struct SessionDeadline {
 struct SessionCurve {
     let low: Float
     let high: Float
+    private var hot = false
     private var prior: (time: Double, mean: Float)?
     private var lastWrite: (time: Double, rpm: Float)?
 
@@ -25,8 +26,8 @@ struct SessionCurve {
         self.high = Float(high)
     }
 
-    mutating func update(mean: Float, at time: Double) throws -> Float? {
-        guard time.isFinite, (5 ... 78).contains(mean) else { throw ProbeError("Bad sample") }
+    mutating func update(mean: Float, peak: Float, at time: Double) throws -> Float? {
+        guard time.isFinite, (5 ... 78).contains(mean), (5 ... 78).contains(peak) else { throw ProbeError("Bad sample") }
         var filtered = mean
         if let prior {
             let dt = time - prior.time
@@ -35,7 +36,11 @@ struct SessionCurve {
             filtered = prior.mean + (mean - prior.mean) * Float(1 - exp(-dt / tau))
         }
         prior = (time, filtered)
-        let rpm = min(2500, max(1350, (1000 + 3900 * (filtered - low) / (high - low)).rounded()))
+        // Preserve the upper curve. Taper the midrange reduction to zero at 2300 RPM.
+        let linear = 1000 + 3900 * (filtered - low) / (high - low)
+        let reduction = min(180, max(0, (2300 - linear) * 0.6))
+        hot = peak >= (hot ? 67 : 70)
+        let rpm: Float = hot ? 2500 : min(2500, max(1350, (linear - reduction).rounded()))
         if let lastWrite, time - lastWrite.time < 4 || abs(rpm - lastWrite.rpm) < 100 { return nil }
         lastWrite = (time, rpm)
         return rpm

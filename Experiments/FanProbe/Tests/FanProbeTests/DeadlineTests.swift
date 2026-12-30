@@ -48,11 +48,11 @@ final class DeadlineTests: XCTestCase {
         var targets: [Float] = []
         for (time, mean) in trace {
             guard deadline.waitMilliseconds(at: time) > 0 else { break }
-            if let target = try curve.update(mean: mean, at: time) { targets.append(target) }
+            if let target = try curve.update(mean: mean, peak: mean, at: time) { targets.append(target) }
         }
-        var expected: [Float] = [1350, 1537, 1716, 1883, 1987, 2116, 2229]
+        var expected: [Float] = [1350, 1458, 1612, 1739, 1859, 2006, 2119]
         #if FAN_QUALIFICATION
-            expected += [2075, 1934, 1777, 1658, 1527, 1412]
+            expected += [1941, 1754, 1597, 1478, 1350]
         #endif
         XCTAssertEqual(targets, expected)
     }
