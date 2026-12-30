@@ -35,7 +35,7 @@ struct StatusBarItemContent: Equatable {
         let small = settings.compactMode
         compact = small
         let percentWidth: CGFloat = small ? 26 : 30
-        var items: [Column] = settings.visibleItems.map { item in
+        columns = settings.visibleItems(includingFan: fan != nil).map { item in
             switch item {
             case .network:
                 let formatter = StatusBarByteRateFormatter(unit: settings.networkUnit)
@@ -62,12 +62,12 @@ struct StatusBarItemContent: Equatable {
             case .cpu:
                 return Column(top: PercentFormatter().format(fraction: sample?.cpuFraction ?? 0),
                               bottom: "CPU", width: percentWidth, isNetwork: false)
+            case .fan:
+                let reading = fan ?? .unavailable
+                return Column(top: reading.temperature, bottom: reading.speed, width: small ? 41 : 48,
+                              isNetwork: false, isFan: true)
             }
         }
-        if let fan {
-            items.append(Column(top: fan.temperature, bottom: fan.speed, width: small ? 41 : 48, isNetwork: false, isFan: true))
-        }
-        columns = items
     }
 
     var accessibilityText: String {

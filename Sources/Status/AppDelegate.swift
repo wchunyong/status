@@ -22,13 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let bar = StatusBarManager(settingsModel: settingsModel, monitorModel: monitorModel)
         bar.onOpenSettings = { [weak self] in self?.showSettings() }
         bar.onQuit = { NSApplication.shared.terminate(nil) }
-        bar.shouldShowPopover = { [weak self] in
-            guard self?.settingsWindowController?.isVisible != true else {
-                self?.settingsWindowController?.show()
-                return false
-            }
-            return true
-        }
+        bar.settingsOpen = { [weak self] in self?.settingsWindowController != nil }
         statusBar = bar
 
         // @Published 订阅立即发送当前间隔，首次启动也只走这里。

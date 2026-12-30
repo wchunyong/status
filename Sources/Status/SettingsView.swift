@@ -2,23 +2,28 @@ import ServiceManagement
 import StatusCore
 import SwiftUI
 
-/// 主设置界面（PRD §5.2 五 Tab）。绑定 SettingsModel，改动经 `SettingsModel` 的
+/// 主设置界面（PRD §5.2）。绑定 SettingsModel，改动经 `SettingsModel` 的
 /// `$value` 订阅自动 `persist()` 落盘并实时生效（持久化是 SettingsModel 的不变式）。
 struct SettingsView: View {
     @ObservedObject var model: SettingsModel
 
-    private enum Page: String, CaseIterable {
+    enum Page: String, CaseIterable {
         case general = "通用"
         case network = "网络"
         case memory = "内存"
         case cpu = "CPU"
-        case display = "显示"
         #if FAN_LAB
             case fan = "风扇"
         #endif
+        case display = "显示"
     }
 
-    @State private var page = Page.general
+    @State private var page: Page
+
+    init(model: SettingsModel, page: Page = .general) {
+        self.model = model
+        _page = State(initialValue: page)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -141,38 +146,44 @@ struct SettingsView: View {
 
     // MARK: 显示
 
+    #if FAN_LOCAL_STATUS
+        private let includesFan = true
+    #else
+        private let includesFan = false
+    #endif
+
     private var display: some View {
-        Form {
-            Section("状态栏项顺序与显隐") {
-                ForEach(Array(model.value.itemOrder.enumerated()), id: \.element) { index, item in
+        let order = model.value.menuOrder(includingFan: includesFan)
+        let visible = model.value.visibleItems(includingFan: includesFan)
+        return Form {
+            Section("菜单栏顺序与显隐") {
+                ForEach(order, id: \.self) { item in
                     HStack {
-                        Toggle(item.title, isOn: bindingForVisible(item))
-                            .disabled(model.value.isVisible(item) && model.value.visibleItems.count == 1)
+                        Toggle(item.title, isOn: Binding(
+                            get: { visible.contains(item) },
+                            set: { model.value.setVisible($0, item: item, includingFan: includesFan) }
+                        ))
+                        .disabled(visible == [item])
                         Spacer()
-                        Button("↑") { move(from: index, delta: -1) }
-                            .disabled(index == 0)
-                        Button("↓") { move(from: index, delta: 1) }
-                            .disabled(index == model.value.itemOrder.count - 1)
+                        moveButton(item, up: true).disabled(item == order.first)
+                        moveButton(item, up: false).disabled(item == order.last)
                     }
                 }
             }
             Toggle("紧凑模式", isOn: $model.value.compactMode)
         }
         .formStyle(.grouped)
-        .padding()
+        .padding(.horizontal)
     }
 
-    private func bindingForVisible(_ item: StatusItem) -> Binding<Bool> {
-        Binding(
-            get: { model.value.isVisible(item) },
-            set: { model.value.setVisible($0, item: item) }
-        )
-    }
-
-    private func move(from index: Int, delta: Int) {
-        let target = index + delta
-        guard model.value.itemOrder.indices.contains(target) else { return }
-        model.value.itemOrder.swapAt(index, target)
+    private func moveButton(_ item: StatusItem, up: Bool) -> some View {
+        Button {
+            model.value.move(item, by: up ? -1 : 1, includingFan: includesFan)
+        } label: {
+            Image(systemName: up ? "chevron.up" : "chevron.down").frame(width: 14)
+        }
+        .buttonStyle(.bordered)
+        .accessibilityLabel((up ? "上移" : "下移") + item.title)
     }
 }
 
@@ -182,6 +193,7 @@ private extension StatusItem {
         case .network: "网络"
         case .memory: "内存"
         case .cpu: "CPU"
+        case .fan: "风扇"
         }
     }
 }

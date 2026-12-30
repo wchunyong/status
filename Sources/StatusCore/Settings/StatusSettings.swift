@@ -30,7 +30,7 @@ public enum AppearanceMode: String, CaseIterable, Codable, Sendable {
 }
 
 public enum StatusItem: String, CaseIterable, Codable, Sendable {
-    case network, memory, cpu
+    case network, memory, cpu, fan
 }
 
 /// 全部可配置项（对应 PRD §5.2 设置五 Tab）。Codable + 字段级默认值，
@@ -45,6 +45,9 @@ public struct StatusSettings: Codable, Equatable, Sendable {
     public var showCPUPerCore: Bool = false
     public var itemOrder: [StatusItem] = [.network, .memory, .cpu]
     public var hiddenItems: Set<StatusItem> = []
+    // Keep the v1 arrays readable when rolling back to a three-column build.
+    private var fanPosition: Int?
+    private var fanHidden: Bool?
     public var compactMode: Bool = false
     public var launchAtLogin: Bool = false
     public var appearance: AppearanceMode = .system
@@ -55,7 +58,7 @@ public struct StatusSettings: Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case refreshIntervalSeconds, networkUnit, showNetworkArrows
         case memoryUnit, memoryFormat, cpuFormat, showCPUPerCore
-        case itemOrder, hiddenItems, compactMode, launchAtLogin, appearance
+        case itemOrder, hiddenItems, fanPosition, fanHidden, compactMode, launchAtLogin, appearance
         case screenAlwaysOn
     }
 
@@ -72,34 +75,62 @@ public struct StatusSettings: Codable, Equatable, Sendable {
         itemOrder = try c.decodeIfPresent([StatusItem].self, forKey: .itemOrder) ?? itemOrder
         itemOrder = Self.normalizedItemOrder(itemOrder)
         hiddenItems = try c.decodeIfPresent(Set<StatusItem>.self, forKey: .hiddenItems) ?? hiddenItems
+        hiddenItems.remove(.fan)
+        fanPosition = try c.decodeIfPresent(Int.self, forKey: .fanPosition)
+        fanHidden = try c.decodeIfPresent(Bool.self, forKey: .fanHidden)
         compactMode = try c.decodeIfPresent(Bool.self, forKey: .compactMode) ?? compactMode
-        if itemOrder.allSatisfy(hiddenItems.contains), let first = itemOrder.first { hiddenItems.remove(first) }
+        if itemOrder.allSatisfy(hiddenItems.contains), fanHidden != false, let first = itemOrder.first {
+            hiddenItems.remove(first)
+        }
         launchAtLogin = try c.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? launchAtLogin
         appearance = try c.decodeIfPresent(AppearanceMode.self, forKey: .appearance) ?? appearance
         screenAlwaysOn = try c.decodeIfPresent(Bool.self, forKey: .screenAlwaysOn) ?? screenAlwaysOn
     }
 
+    public func menuOrder(includingFan: Bool) -> [StatusItem] {
+        guard includingFan else { return itemOrder }
+        var items = itemOrder
+        items.insert(.fan, at: min(items.count, max(0, fanPosition ?? items.count)))
+        return items
+    }
+
+    public mutating func move(_ item: StatusItem, by delta: Int, includingFan: Bool) {
+        var items = menuOrder(includingFan: includingFan)
+        guard delta == -1 || delta == 1, let index = items.firstIndex(of: item),
+              items.indices.contains(index + delta) else { return }
+        items.swapAt(index, index + delta)
+        if includingFan { fanPosition = items.firstIndex(of: .fan) }
+        itemOrder = items.filter { $0 != .fan }
+    }
+
     public var visibleItems: [StatusItem] {
-        let items = itemOrder.filter { !hiddenItems.contains($0) }
+        visibleItems(includingFan: false)
+    }
+
+    public func visibleItems(includingFan: Bool) -> [StatusItem] {
+        let items = menuOrder(includingFan: includingFan).filter(isVisible)
         return items.isEmpty ? [itemOrder.first ?? .network] : items
     }
 
-    public mutating func setVisible(_ visible: Bool, item: StatusItem) {
-        if visible {
+    public mutating func setVisible(_ visible: Bool, item: StatusItem, includingFan: Bool = false) {
+        guard visible || visibleItems(includingFan: includingFan).count > 1 else { return }
+        if item == .fan {
+            fanHidden = !visible
+        } else if visible {
             hiddenItems.remove(item)
-        } else if visibleItems.count > 1 {
+        } else {
             hiddenItems.insert(item)
+            if includingFan, itemOrder.allSatisfy(hiddenItems.contains) { fanHidden = false }
         }
     }
 
-    /// 某项是否在状态栏显示。
     public func isVisible(_ item: StatusItem) -> Bool {
-        !hiddenItems.contains(item)
+        item == .fan ? fanHidden != true : !hiddenItems.contains(item)
     }
 
     private static func normalizedItemOrder(_ decoded: [StatusItem]) -> [StatusItem] {
         var result: [StatusItem] = []
-        for item in decoded where !result.contains(item) {
+        for item in decoded where item != .fan && !result.contains(item) {
             result.append(item)
         }
         for item in StatusSettings().itemOrder where !result.contains(item) {

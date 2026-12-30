@@ -30,6 +30,7 @@
         var low = 49
         var high = 90
         var rpm = 1800
+        var lastMode: FanMode?
 
         var valid: Bool {
             (40 ... 55).contains(low) && [75, 83, 90].contains(high) && (1350 ... 2500).contains(rpm)
@@ -37,7 +38,9 @@
 
         static func load(_ defaults: UserDefaults) -> Self {
             guard let data = defaults.data(forKey: key),
-                  let plan = try? JSONDecoder().decode(Self.self, from: data), plan.valid else { return Self() }
+                  var plan = try? JSONDecoder().decode(Self.self, from: data), plan.valid else { return Self() }
+            // Migrate the two discontinued presets to the validated gentle curve.
+            plan.high = 90
             return plan
         }
 
@@ -86,7 +89,8 @@
         private var sampling = false
         private var fault: String?
         private var external = false
-        private var awaitingApproval: FanPlan?
+        @Published private var awaitingApproval: FanPlan?
+        private var pendingEdit: Task<Void, Never>?
         let installed: Bool = {
             let app = Bundle.main.bundleURL
             guard app.deletingLastPathComponent().path == "/Applications",
@@ -117,32 +121,70 @@
         }
 
         var notice: String {
-            if pending { return "请在系统设置中批准后台服务。" }
+            if pending { return "等待批准后台服务" }
+            if !controlOn, selected.mode == .system, reading.mean != nil, !external, fault == nil { return "" }
             return fault ?? message
         }
 
         var activeTitle: String {
             if stopping { return "正在交还" }
             if running { return target == nil ? "正在连接" : selected.mode.title }
+            if awaitingApproval != nil { return "等待批准" }
             if external { return "其他工具控制" }
             if reading.mean == nil { return "暂无读数" }
             return "系统自动"
         }
 
-        var actionTitle: String {
-            if stopping { return "正在交还…" }
-            if draft == selected, running || draft.mode == .system { return "使用中" }
-            if draft.mode == .system { return "交还系统" }
-            if pending { return "前往批准" }
-            if !enabled { return "启用并应用" }
-            if let duration = FanIdentity.sessionSeconds { return "运行 \(duration) 秒" }
-            return running ? "应用更改" : "应用设置"
+        var controlOn: Bool {
+            awaitingApproval != nil || (selected.mode != .system && (running || (enabled && fault == nil)))
+        }
+
+        var preferredMode: FanMode {
+            if draft.mode != .system { return draft.mode }
+            return draft.lastMode == .fixed ? .fixed : .temperature
         }
 
         var canApply: Bool {
-            guard !stopping, draft.valid else { return false }
-            if draft.mode == .system { return running || selected.mode != .system }
-            return running ? draft != selected : !external && (draft != selected || !enabled || fault != nil)
+            !stopping && (controlOn || (!external && draft.valid))
+        }
+
+        func setControl(_ active: Bool) {
+            pendingEdit?.cancel()
+            guard !stopping else { return }
+            if active {
+                guard !external, draft.valid else { return }
+                draft.mode = preferredMode
+                request()
+            } else {
+                awaitingApproval = nil
+                fault = nil
+                selectSystem()
+                revision += 1
+                stop()
+            }
+        }
+
+        /// Coalesce slider/stepper events. Never let a delayed edit re-arm a stopped session.
+        func edit(_ change: (inout FanPlan) -> Void) {
+            var next = draft
+            change(&next)
+            guard !stopping, next.valid, next != draft else { return }
+            draft = next
+            pendingEdit?.cancel()
+            let wasOn = controlOn
+            if awaitingApproval != nil {
+                awaitingApproval = next
+                return
+            }
+            pendingEdit = Task { [weak self] in
+                do { try await Task.sleep(for: .milliseconds(450)) } catch { return }
+                guard let self, !suspended, !stopping, wasOn == controlOn, selected != draft else { return }
+                if wasOn {
+                    request()
+                } else if selected.mode == .system {
+                    selectSystem()
+                }
+            }
         }
 
         func syncService(_ current: SMAppService.Status) {
@@ -192,12 +234,15 @@
         }
 
         private func selectSystem() {
-            selected.mode = .system
+            pendingEdit?.cancel()
+            let previous = preferredMode
             draft.mode = .system
+            draft.lastMode = previous
+            selected = draft
             if let defaults { selected.save(defaults) }
         }
 
-        func request() {
+        private func request() {
             guard !stopping, draft.valid else { return }
             fault = nil
             awaitingApproval = nil
@@ -211,6 +256,7 @@
                 }
                 guard enabled else { return }
             }
+            draft.lastMode = nil
             selected = draft
             if let defaults { selected.save(defaults) }
             if running { stop() } else { refresh() }
@@ -255,6 +301,7 @@
         }
 
         func suspend() {
+            pendingEdit?.cancel()
             suspended = true
             revision += 1
             stop()
@@ -278,12 +325,12 @@
         private func start() {
             guard enabled, canStart, !running, !suspended, selected.mode != .system else { return }
             guard NSRunningApplication.runningApplications(withBundleIdentifier: "com.crystalidea.macsfancontrol").isEmpty else {
-                fault = "请退出 Macs Fan Control 后重新应用。"
+                fault = "请先退出 Macs Fan Control。"
                 return
             }
             guard service.status == .enabled, let driver = try? FanLauncher() else {
                 syncService(service.status)
-                fault = "服务不可用，请重新应用设置。"
+                fault = "服务不可用，请重新开启。"
                 return
             }
             revision += 1

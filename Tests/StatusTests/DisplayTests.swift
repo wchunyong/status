@@ -5,6 +5,40 @@ import SwiftUI
 import XCTest
 
 final class DisplayTests: XCTestCase {
+    func testMovesAcrossFanAndKeepsLastVisibleItem() throws {
+        var settings = StatusSettings()
+        settings.move(.fan, by: -1, includingFan: true)
+        settings.move(.memory, by: 1, includingFan: true)
+        XCTAssertEqual(settings.menuOrder(includingFan: true), [.network, .fan, .memory, .cpu])
+        for item in settings.menuOrder(includingFan: false) {
+            settings.setVisible(false, item: item, includingFan: true)
+        }
+        settings.setVisible(false, item: .fan, includingFan: true)
+        let data = try JSONEncoder().encode(settings)
+        let restored = try JSONDecoder().decode(StatusSettings.self, from: data)
+        XCTAssertEqual(restored.visibleItems(includingFan: true), [.fan])
+        XCTAssertEqual(restored.visibleItems, [.network])
+        let bar = StatusBarItemContent(sample: nil, settings: restored, fan: .unavailable)
+        XCTAssertEqual(bar.columns.map(\.bottom), ["— RPM"])
+    }
+
+    func testFanPlacementRespectsOrderBeforeFiltering() throws {
+        let json = #"{"itemOrder":["network","cpu","memory"],"hiddenItems":["network"],"fanPosition":2}"#
+        let settings = try JSONDecoder().decode(StatusSettings.self, from: Data(json.utf8))
+        let restored = try JSONDecoder().decode(StatusSettings.self, from: JSONEncoder().encode(settings))
+        let bar = StatusBarItemContent(sample: nil, settings: restored, fan: FanReading(mean: 51, rpm: 1402))
+        XCTAssertEqual(bar.columns.map(\.bottom), ["CPU", "1402 RPM", "MEM"])
+        let ordinary = StatusBarItemContent(sample: nil, settings: restored)
+        XCTAssertEqual(ordinary.columns.map(\.bottom), ["CPU", "MEM"])
+    }
+
+    func testFanVisibilityIndependentOfOtherMetrics() throws {
+        let json = #"{"fanHidden":true}"#
+        let settings = try JSONDecoder().decode(StatusSettings.self, from: Data(json.utf8))
+        let bar = StatusBarItemContent(sample: nil, settings: settings, fan: .unavailable)
+        XCTAssertEqual(bar.columns.count, 3)
+    }
+
     @MainActor
     func testMenuRowsStayInsideTheirBounds() throws {
         var settings = StatusSettings()
@@ -105,6 +139,7 @@ extension DisplayTests {
                     .foregroundStyle(.white).padding(8).background(Color(white: 0.13))
                 try capture(NSHostingView(rootView: live), name: "FanMenu")
                 try capture(NSHostingView(rootView: SettingsView(model: settings)), name: "Settings")
+                try capture(NSHostingView(rootView: SettingsView(model: settings, page: .display)), name: "Display")
             }
             return size.height
         }

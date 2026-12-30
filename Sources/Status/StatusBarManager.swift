@@ -15,7 +15,7 @@ final class StatusBarManager: NSObject {
 
     var onOpenSettings: (() -> Void)?
     var onQuit: (() -> Void)?
-    var shouldShowPopover: (() -> Bool)?
+    var settingsOpen: (() -> Bool)?
 
     private let statusItem: NSStatusItem
     private var renderer: StatusBarRenderer?
@@ -63,21 +63,19 @@ final class StatusBarManager: NSObject {
     // MARK: 浮窗
 
     @objc private func togglePopover() {
-        if detailPanel?.isVisible == true {
-            closePopover()
+        if NSApp.currentEvent?.type == .rightMouseUp || settingsOpen?() == true {
+            openSettings()
             return
         }
-        guard shouldShowPopover?() ?? true else {
+        if detailPanel?.isVisible == true {
+            closePopover()
             return
         }
         let panel = DetailPanelView(
             monitor: monitorModel,
             settings: settingsModel,
             powerController: powerControllerViewModel,
-            onOpenSettings: { [weak self] in
-                self?.closePopover()
-                self?.onOpenSettings?()
-            },
+            onOpenSettings: { [weak self] in self?.openSettings() },
             onQuit: { [weak self] in self?.onQuit?() }
         )
         let hosting = NSHostingController(rootView: panel)
@@ -99,6 +97,14 @@ final class StatusBarManager: NSObject {
         detailPanel = window
         installDismissMonitors()
         window.orderFrontRegardless()
+    }
+
+    private func openSettings() {
+        // Finish delivering the button event before releasing its hosting controller.
+        DispatchQueue.main.async { [weak self] in
+            self?.closePopover()
+            self?.onOpenSettings?()
+        }
     }
 
     func closePopover() {
@@ -144,8 +150,13 @@ final class StatusBarManager: NSObject {
             }
             return event
         }
-        globalEventMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-            Task { @MainActor in self?.closePopover() }
+        globalEventMonitor = NSEvent.addGlobalMonitorForEvents(
+            matching: [.leftMouseDown, .rightMouseDown]
+        ) { [weak self, weak panel = detailPanel] _ in
+            Task { @MainActor in
+                guard let panel, self?.detailPanel === panel else { return }
+                self?.closePopover()
+            }
         }
     }
 

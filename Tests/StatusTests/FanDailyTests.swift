@@ -28,6 +28,29 @@
             }
         }
 
+        @MainActor
+        func testOffSwitchRemembersFixedSpeedWithoutRearming() throws {
+            let suite = UUID().uuidString
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let model = FanLabModel(defaults: defaults)
+            XCTAssertFalse(model.controlOn)
+            XCTAssertEqual(model.preferredMode, .temperature)
+            model.edit { $0.mode = .fixed }
+            model.edit { $0.rpm = 1750 }
+            XCTAssertFalse(model.controlOn)
+            model.setControl(false)
+            XCTAssertFalse(model.running)
+            XCTAssertEqual(model.selected.mode, .system)
+            XCTAssertEqual(model.preferredMode, .fixed)
+            if FanIdentity.sessionSeconds == nil {
+                let reopened = FanLabModel(defaults: defaults)
+                XCTAssertEqual(reopened.preferredMode, .fixed)
+                XCTAssertEqual(reopened.draft.rpm, 1750)
+                XCTAssertFalse(reopened.controlOn)
+            }
+        }
+
         func testUnresponsiveAppStopsRenewingWithOnlyOneQueuedUpdate() {
             let delivery = FanDelivery()
             XCTAssertEqual(delivery.next(), .deliver)
@@ -48,7 +71,7 @@
             plan.save(defaults)
             let state = FanLabModel(defaults: defaults)
             if FanIdentity.sessionSeconds == nil {
-                XCTAssertEqual(state.selected, plan)
+                XCTAssertEqual(state.selected, FanPlan(mode: .temperature, low: 50, high: 90, rpm: 1850))
                 state.finished(FanSample(mode: 0, rpm: 1420, target: 1000, mean: 52, peak: 54), confirmed: false)
                 XCTAssertEqual(state.reading.speed, "1420 RPM")
                 XCTAssertEqual(FanPlan.load(defaults).mode, .system)
