@@ -69,8 +69,13 @@ public final class FanLink: Sendable {
         guard send(fd, &value, 1, MSG_DONTWAIT) == 1 else { throw Failure.disconnected }
     }
 
-    public func expectRenewal() throws {
-        try ready(1400)
+    public func pulse(timeout: Int32 = 750) throws {
+        try renew()
+        try expectRenewal(timeout: timeout)
+    }
+
+    public func expectRenewal(timeout: Int32 = 1400) throws {
+        try ready(timeout)
         var value: UInt8 = 0
         guard recv(fd, &value, 1, MSG_DONTWAIT) == 1, value == 1 else { throw Failure.disconnected }
     }

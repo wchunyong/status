@@ -7,6 +7,7 @@ import Security
 
 public enum FanIdentity {
     public static let app = "com.wchunyong.status.fanlab"
+    public static let watch = app + ".watch"
     public static let helper = app + ".helper"
 
     public static func requirement(for identifier: String) throws -> String {
@@ -21,7 +22,7 @@ public enum FanIdentity {
     }
 
     static func requirement(for identifier: String, team: String?) throws -> String {
-        guard identifier == app || identifier == helper, let team, team.utf8.count == 10,
+        guard identifier == app || identifier == helper || identifier == watch, let team, team.utf8.count == 10,
               team.utf8.allSatisfy({ (65 ... 90).contains($0) || (48 ... 57).contains($0) })
         else { throw ProbeError("Untrusted signing identity") }
         return "anchor apple generic and identifier \"\(identifier)\" and certificate leaf[subject.OU] = \"\(team)\""
@@ -34,11 +35,12 @@ func isCanonicalPath(_ path: String) -> Bool {
         .allSatisfy { !$0.isEmpty && $0 != "." && $0 != ".." }
 }
 
-public func protectedHelper(at path: String) throws -> URL {
+public func protectedHelper(at path: String, name: String = "FanProbe") throws -> URL {
     let url = URL(fileURLWithPath: path)
     let base = path.hasPrefix("/Applications/") ? "/Applications" : "/private/var/run"
     guard path.hasPrefix(base + "/"), isCanonicalPath(path),
-          url.lastPathComponent == "FanProbe" else { throw ProbeError("Unsupported install location") }
+          ["FanProbe", "FanWatch"].contains(name), url.lastPathComponent == name
+    else { throw ProbeError("Unsupported install location") }
     var item = url
     while item.path != base {
         var info = stat()

@@ -1,5 +1,6 @@
 import FanLink
 @testable import FanProbe
+@testable import FanWatch
 import XCTest
 
 final class RecoveryTests: XCTestCase {
@@ -37,10 +38,17 @@ final class RecoveryTests: XCTestCase {
     }
 
     func testAcceleratedDayOfSamplingAndSessionChurn() throws {
+        let gate = SessionGate()
+        let queue = DispatchQueue(label: "watch-test")
         var samples = 0
         for _ in 0 ..< 1440 {
             let (client, endpoint) = try FanLink.pair()
             let worker = try FanLink(channel: endpoint)
+            let (monitor, receiver) = try FanLink.pair()
+            XCTAssertTrue(gate.begin(worker))
+            queue.async {
+                XCTAssertTrue(watch(fd: receiver.fileDescriptor, timeout: 3000))
+            }
             var curve = try SessionCurve(low: 49, high: 90)
             var rpm: Float = 1000
             for tick in 0 ..< 30 {
@@ -50,11 +58,15 @@ final class RecoveryTests: XCTestCase {
                 guard sample.mean == mean, sample.rpm == rpm else { return XCTFail("Invalid snapshot") }
                 try client.renew()
                 try worker.expectRenewal()
+                try monitor.pulse()
                 rpm = try curve.update(mean: mean, at: Double(tick * 2)) ?? rpm
                 guard (1350 ... 2500).contains(rpm) else { return XCTFail("Limit exceeded") }
                 samples += 1
             }
             client.stop()
+            monitor.stop()
+            queue.sync {}
+            XCTAssertFalse(gate.end())
         }
         XCTAssertEqual(samples, 43200)
     }

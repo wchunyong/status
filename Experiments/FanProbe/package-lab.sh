@@ -13,6 +13,8 @@ swift build -c release --package-path Experiments/FanProbe --scratch-path "$prob
 mkdir -p "$app/Contents/MacOS"
 cp "$lab/release/Status" "$app/Contents/MacOS/Status"
 cp "$probe/release/FanProbe" "$app/Contents/MacOS/FanProbe"
+cp "$probe/release/FanWatch" "$app/Contents/MacOS/FanWatch"
+codesign --force --options runtime --timestamp=none --sign "$identity" --identifier com.wchunyong.status.fanlab.watch "$app/Contents/MacOS/FanWatch"
 mkdir -p "$app/Contents/Library/LaunchDaemons"
 cp "Experiments/FanProbe/$label.plist" "$app/Contents/Library/LaunchDaemons/"
 codesign --force --options runtime --timestamp=none --sign "$identity" --identifier "$label" "$app/Contents/MacOS/FanProbe"
@@ -24,7 +26,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleName</key><string>Status Fan Lab</string>
 <key>LSUIElement</key><true/>
-<key>CFBundleVersion</key><string>4</string>
+<key>CFBundleVersion</key><string>5</string>
 </dict></plist>
 PLIST
 codesign --force --options runtime --timestamp=none --sign "$identity" "$app"

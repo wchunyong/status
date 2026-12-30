@@ -48,7 +48,7 @@ struct SettingsView: View {
             case .cpu: cpuTab
             case .display: display
             #if FAN_LAB
-                case .fan: FanLabView(model: .shared)
+                case .fan: FanLabView(model: .shared).onAppear { FanLabModel.shared.refresh() }
             #endif
             }
         }
@@ -57,6 +57,9 @@ struct SettingsView: View {
         .onAppear { model.refreshLoginItem() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             model.refreshLoginItem()
+            #if FAN_LAB
+                if page == .fan { FanLabModel.shared.refreshIfChanged() }
+            #endif
         }
     }
 

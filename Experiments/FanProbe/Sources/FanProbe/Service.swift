@@ -3,18 +3,48 @@ import Foundation
 import os
 
 final class SessionGate: Sendable {
-    private let busy = OSAllocatedUnfairLock(initialState: false)
+    private struct State {
+        var channel: FanLink?
+        var stopping = false
+        var generation = 0
+    }
 
-    func begin() -> Bool {
-        busy.withLock {
-            guard !$0 else { return false }
-            $0 = true
+    private let state = OSAllocatedUnfairLock(initialState: State())
+
+    func begin(_ channel: FanLink) -> Bool {
+        state.withLock {
+            guard $0.channel == nil, !$0.stopping else { return false }
+            $0.channel = channel
+            $0.generation += 1
             return true
         }
     }
 
-    func end() {
-        busy.withLock { $0 = false }
+    func end() -> Bool {
+        state.withLock {
+            $0.channel = nil
+            return $0.stopping
+        }
+    }
+
+    func stop() -> Bool {
+        state.withLock {
+            $0.stopping = true
+            $0.channel?.stop()
+            return $0.channel == nil
+        }
+    }
+
+    var generation: Int {
+        state.withLock { $0.generation }
+    }
+
+    func expire(_ generation: Int) -> Bool {
+        state.withLock {
+            guard generation == $0.generation, $0.channel == nil else { return false }
+            $0.stopping = true
+            return true
+        }
     }
 }
 
@@ -38,34 +68,50 @@ final class FanDaemon: NSObject, NSXPCListenerDelegate, FanService, Sendable {
         return true
     }
 
+    func terminate() {
+        if gate.stop() { exit(0) }
+    }
+
     func exitWhenIdle() {
+        let generation = gate.generation
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 5) { [gate] in
-            if gate.begin() { exit(0) }
+            if gate.expire(generation) { exit(0) }
         }
     }
 
     func run(low: Int, high: Int, channel: FileHandle, reply: @escaping @Sendable (Bool) -> Void) {
-        guard gate.begin() else { return reply(false) }
+        guard let link = try? FanLink(channel: channel), gate.begin(link) else { return reply(false) }
         DispatchQueue.global(qos: .utility).async { [self] in
-            defer { gate.end() }
+            let id = UUID()
             do {
-                try runGuard(channel: channel, low: low, high: high)
+                try runWorker(id: id, link: link, low: low, high: high)
                 reply(true)
             } catch {
                 FileHandle.standardError.write(Data("\(error)\n".utf8))
+                do {
+                    try restorePending(id)
+                } catch {
+                    // Leave the marker intact and ask launchd to retry in a fresh process.
+                    exit(1)
+                }
                 reply(false)
             }
+            if gate.end() { exit(0) }
             exitWhenIdle()
         }
     }
 }
 
 func serve() throws -> Never {
+    signal(SIGTERM, SIG_IGN)
     try restorePending(nil)
     let daemon = FanDaemon()
+    let termination = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .global(qos: .utility))
+    termination.setEventHandler { daemon.terminate() }
+    termination.resume()
     let listener = NSXPCListener(machServiceName: FanIdentity.helper)
     listener.delegate = daemon
     listener.resume()
     daemon.exitWhenIdle()
-    withExtendedLifetime((listener, daemon)) { dispatchMain() }
+    withExtendedLifetime((listener, daemon, termination)) { dispatchMain() }
 }

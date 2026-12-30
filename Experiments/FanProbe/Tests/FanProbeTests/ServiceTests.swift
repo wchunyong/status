@@ -21,13 +21,14 @@ final class ServiceTests: XCTestCase {
         XCTAssertEqual(attempts, 1)
     }
 
-    func testServiceRejectsOverlappingWorkers() {
+    func testServiceRejectsOverlappingWorkers() throws {
+        let (link, _) = try FanLink.pair()
         let gate = SessionGate()
-        XCTAssertTrue(gate.begin())
-        XCTAssertFalse(gate.begin())
-        gate.end()
-        XCTAssertTrue(gate.begin())
-        gate.end()
+        XCTAssertTrue(gate.begin(link))
+        XCTAssertFalse(gate.begin(link))
+        XCTAssertFalse(gate.end())
+        XCTAssertTrue(gate.begin(link))
+        XCTAssertFalse(gate.end())
     }
 
     func testUnsignedClientsFailClosed() {
@@ -41,9 +42,9 @@ final class ServiceTests: XCTestCase {
 
 extension ServiceTests {
     func testNeverSpawnFromWritableBuildDirectory() {
-        XCTAssertThrowsError(try workerExecutable(at: CommandLine.arguments[0]))
-        XCTAssertThrowsError(try workerExecutable(at: "/tmp/FanProbe"))
-        XCTAssertThrowsError(try workerExecutable(at: "/Applications/../tmp/FanProbe"))
+        XCTAssertThrowsError(try watchExecutable(at: CommandLine.arguments[0]))
+        XCTAssertThrowsError(try watchExecutable(at: "/tmp/FanProbe"))
+        XCTAssertThrowsError(try watchExecutable(at: "/Applications/../tmp/FanProbe"))
     }
 }
 

@@ -5,9 +5,7 @@ import Foundation
 do {
     let args = Array(CommandLine.arguments.dropFirst())
     guard geteuid() == 0 else { throw ProbeError("Requires system launch") }
-    if args.first == "--worker" {
-        try runWorker(SMC(), arguments: args)
-    } else if args.isEmpty {
+    if args.isEmpty {
         try serve()
     } else if args == ["--recover"] {
         try restorePending(nil)

@@ -3,30 +3,6 @@ import FanLink
 import Foundation
 import Security
 
-/// The worker owns all normal writes. Kill a stalled worker before resetting the fan.
-func supervise(_ child: Process, timeout: Int32 = 5500, restore: () throws -> Void) throws {
-    let pipe = Pipe()
-    child.standardOutput = pipe
-    let reader = pipe.fileHandleForReading
-    defer { try? reader.close() }
-    try child.run()
-    var lease = GuardLease()
-    var input = pollfd(fd: reader.fileDescriptor, events: Int16(POLLIN), revents: 0)
-    var confirmed = false
-    while poll(&input, 1, timeout) > 0 {
-        var byte: UInt8 = 0
-        guard read(input.fd, &byte, 1) == 1, (try? lease.accept(byte)) != nil else { break }
-        if byte == 3 {
-            confirmed = true
-            break
-        }
-    }
-    if !confirmed, child.isRunning { kill(child.processIdentifier, SIGKILL) }
-    child.waitUntilExit()
-    if lease.armed { try restore() }
-    guard confirmed, child.terminationStatus == 0 else { throw ProbeError("Worker interrupted") }
-}
-
 extension SMC {
     func releaseFan() throws {
         try recover(mode: { try self.byte("F0Md") }, reset: { try self.setManual(false) }, pause: { usleep(150_000) })
@@ -41,29 +17,36 @@ func restorePending(_ id: UUID?) throws {
     }
 }
 
-func workerExecutable(at path: String) throws -> URL {
-    let url = try protectedHelper(at: path)
+func watchExecutable(at path: String) throws -> URL {
+    let service = try protectedHelper(at: path)
+    let watch = service.deletingLastPathComponent().appendingPathComponent("FanWatch")
+    let url = try protectedHelper(at: watch.path, name: "FanWatch")
     var code: SecStaticCode?
     var requirement: SecRequirement?
-    let rule = try FanIdentity.requirement(for: FanIdentity.helper)
+    let rule = try FanIdentity.requirement(for: FanIdentity.watch)
     guard SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess, let code,
           SecRequirementCreateWithString(rule as CFString, [], &requirement) == errSecSuccess, let requirement,
           SecStaticCodeCheckValidity(code, [], requirement) == errSecSuccess
-    else { throw ProbeError("Worker signature check failed") }
+    else { throw ProbeError("Watch signature check failed") }
     return url
 }
 
-func runGuard(channel: FileHandle, low: Int, high: Int) throws {
-    _ = try SessionCurve(low: low, high: high)
-    let id = UUID()
+/// No watchdog survives a session. Never wait indefinitely for a stopped child.
+func withWatch<T>(_ body: (FanLink) throws -> T) throws -> T {
+    let (peer, endpoint) = try FanLink.pair()
     let child = Process()
-    child.executableURL = try workerExecutable(at: CommandLine.arguments[0])
-    child.standardInput = channel
-    child.arguments = ["--worker", id.uuidString, String(low), String(high)]
-    do {
-        try supervise(child) { try restorePending(id) }
-    } catch {
-        try restorePending(id)
-        throw error
+    child.executableURL = try watchExecutable(at: CommandLine.arguments[0])
+    child.standardInput = endpoint
+    child.arguments = [String(getpid())]
+    let exited = DispatchSemaphore(value: 0)
+    child.terminationHandler = { _ in exited.signal() }
+    try child.run()
+    try? endpoint.close()
+    defer {
+        peer.stop()
+        if exited.wait(timeout: .now() + .milliseconds(250)) == .timedOut, child.isRunning {
+            kill(child.processIdentifier, SIGKILL)
+        }
     }
+    return try body(peer)
 }

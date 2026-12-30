@@ -131,6 +131,7 @@ extension DisplayTests {
 
 #if FAN_LAB
     import FanLink
+    import ServiceManagement
 
     extension DisplayTests {
         @MainActor
@@ -150,6 +151,23 @@ extension DisplayTests {
         func testDevelopmentBundleCannotRegisterPrivilegedService() {
             let state = FanLabModel()
             XCTAssertFalse(state.installed)
+        }
+
+        @MainActor
+        func testApprovalIsNotReportedAsRegistrationFailure() throws {
+            let state = FanLabModel()
+            state.syncService(.requiresApproval)
+            XCTAssertTrue(state.pending)
+            XCTAssertFalse(state.enabled)
+            XCTAssertTrue(state.notice.contains("批准"))
+            XCTAssertEqual(state.serviceAction, "移除服务")
+            let content = FanLabView(model: state).frame(width: 500, height: 320)
+            let view = NSHostingView(rootView: content.background(Color(nsColor: .windowBackgroundColor)))
+            try capture(view, name: "FanApproval")
+            XCTAssertTrue(state.pending)
+            state.syncService(.notRegistered)
+            XCTAssertFalse(state.pending)
+            XCTAssertEqual(state.serviceAction, "启用服务")
         }
 
         @MainActor

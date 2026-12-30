@@ -30,20 +30,6 @@ struct SessionCurve {
     }
 }
 
-/// 1 = 已通过基线检查，准备写入。2 = 心跳。3 = 已读回自动模式。
-struct GuardLease {
-    private(set) var armed = false
-
-    mutating func accept(_ byte: UInt8) throws {
-        switch (armed, byte) {
-        case (false, 1): armed = true
-        case (true, 2): break
-        case (true, 3): armed = false
-        default: throw ProbeError("Invalid guard message")
-        }
-    }
-}
-
 /// 温度传感器损坏也必须能交还。此处只依赖模式键。
 func recover(mode: () throws -> UInt8, reset: () throws -> Void, pause: () -> Void) throws {
     // Only armed sessions reach this path. Even an initial zero can predate the manual write.

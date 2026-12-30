@@ -22,25 +22,26 @@
                     Stepper("曲线终点  \(model.high) °C", value: $model.high, in: 75 ... 90)
                 }
                 .disabled(model.running)
-                Text("1350–2500 RPM · 峰值超过 78 °C 停止。关闭设置后继续，休眠或退出时交还系统。")
+                Text("1350–2500 RPM · 最高温超过 78 °C 停止。\n关闭设置后继续运行，休眠或退出时交还系统。")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Divider()
                 HStack {
-                    Text(model.message).font(.callout).fixedSize(horizontal: false, vertical: true)
+                    Text(model.notice).font(.callout).fixedSize(horizontal: false, vertical: true)
                     Spacer()
                     if model.pending {
                         Button("前往批准") { SMAppService.openSystemSettingsLoginItems() }
                     }
                     Button(model.serviceAction) { model.configure() }.disabled(model.running)
-                    Button(model.running ? "交还系统" : "运行 60 秒") {
-                        if model.running { model.stop() } else { model.start() }
+                    if !model.pending {
+                        Button(model.running ? "交还系统" : "运行 60 秒") {
+                            if model.running { model.stop() } else { model.start() }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(!model.running && (!model.canStart || !model.enabled))
                     }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(!model.running && (!model.canStart || !model.enabled))
                 }
             }
             .padding(28)
-            .onAppear { model.refresh() }
         }
     }
 
@@ -61,8 +62,10 @@
             let app = Bundle.main.bundleURL
             guard app.deletingLastPathComponent().path == "/Applications",
                   Bundle.main.bundleIdentifier == FanIdentity.app else { return false }
-            let helper = app.appendingPathComponent("Contents/MacOS/FanProbe")
-            return (try? protectedHelper(at: helper.path)) != nil
+            return ["FanProbe", "FanWatch"].allSatisfy { name in
+                let path = app.appendingPathComponent("Contents/MacOS/\(name)").path
+                return (try? protectedHelper(at: path, name: name)) != nil
+            }
         }()
 
         var pending: Bool {
@@ -77,10 +80,25 @@
             status == .enabled || pending ? "移除服务" : "启用服务"
         }
 
+        var notice: String {
+            pending ? "请在系统设置中批准后台服务。" : message
+        }
+
+        func syncService(_ current: SMAppService.Status) {
+            revision += 1
+            status = current
+        }
+
+        func refreshIfChanged() {
+            guard !running, status != service.status else { return }
+            refresh()
+        }
+
         func configure() {
             guard !running else { return }
+            guard status == service.status else { return refresh() }
             do {
-                switch service.status {
+                switch status {
                 case .enabled, .requiresApproval: try service.unregister()
                 default:
                     guard installed else {
@@ -92,7 +110,9 @@
                 }
                 refresh()
             } catch {
-                status = service.status
+                let wasEnabling = status != .enabled && !pending
+                syncService(service.status)
+                if wasEnabling, enabled { return refresh() }
                 message = "操作失败，请检查系统登录项和实验包签名。"
             }
         }
@@ -116,8 +136,7 @@
 
         func refresh() {
             guard !running else { return }
-            status = service.status
-            revision += 1
+            syncService(service.status)
             let token = revision
             canStart = false
             Task {

@@ -25,19 +25,6 @@ final class SessionTests: XCTestCase {
         XCTAssertThrowsError(try curve.update(mean: 59, at: -1))
     }
 
-    func testGuardOnlyRecoversAnArmedSession() throws {
-        var lease = GuardLease()
-        XCTAssertFalse(lease.armed)
-        XCTAssertThrowsError(try lease.accept(2))
-        try lease.accept(1)
-        XCTAssertTrue(lease.armed)
-        try lease.accept(2)
-        XCTAssertThrowsError(try lease.accept(4))
-        XCTAssertTrue(lease.armed)
-        try lease.accept(3)
-        XCTAssertFalse(lease.armed)
-    }
-
     func testRecoveryIgnoresThermometryAndRetries() throws {
         var attempts = 0
         try recover(mode: { attempts >= 2 ? 0 : 1 }, reset: {
