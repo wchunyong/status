@@ -5,6 +5,58 @@ import SwiftUI
 import XCTest
 
 final class DisplayTests: XCTestCase {
+    func testMovesAcrossFanAndKeepsLastVisibleItem() throws {
+        var settings = StatusSettings()
+        settings.move(.fan, by: -1, includingFan: true)
+        settings.move(.memory, by: 1, includingFan: true)
+        XCTAssertEqual(settings.menuOrder(includingFan: true), [.network, .fan, .memory, .cpu])
+        for item in settings.menuOrder(includingFan: false) {
+            settings.setVisible(false, item: item, includingFan: true)
+        }
+        settings.setVisible(false, item: .fan, includingFan: true)
+        let data = try JSONEncoder().encode(settings)
+        let restored = try JSONDecoder().decode(StatusSettings.self, from: data)
+        XCTAssertEqual(restored.visibleItems(includingFan: true), [.fan])
+        XCTAssertEqual(restored.visibleItems, [.network])
+        let bar = StatusBarItemContent(sample: nil, settings: restored, fan: .unavailable)
+        XCTAssertEqual(bar.columns.map(\.bottom), ["— RPM"])
+    }
+
+    @MainActor
+    func testSettingsDoesNotLoadHostingTreeAndReleasesOnClose() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let app = NSApplication.shared
+        let model = SettingsModel(store: SettingsStore(defaults: defaults))
+        let owner = SettingsWindowController(settingsModel: model)
+        var closed = false
+        owner.onClose = { closed = true }
+        let window = try XCTUnwrap(app.windows.first { $0.delegate === owner })
+        XCTAssertTrue(window.contentView is SettingsView)
+        window.close()
+        XCTAssertTrue(closed)
+        XCTAssertNil(window.contentViewController)
+        XCTAssertNil(window.delegate)
+    }
+
+    func testFanPlacementRespectsOrderBeforeFiltering() throws {
+        let json = #"{"itemOrder":["network","cpu","memory"],"hiddenItems":["network"],"fanPosition":2}"#
+        let settings = try JSONDecoder().decode(StatusSettings.self, from: Data(json.utf8))
+        let restored = try JSONDecoder().decode(StatusSettings.self, from: JSONEncoder().encode(settings))
+        let bar = StatusBarItemContent(sample: nil, settings: restored, fan: FanReading(mean: 51, rpm: 1402))
+        XCTAssertEqual(bar.columns.map(\.bottom), ["CPU", "1402 RPM", "MEM"])
+        let ordinary = StatusBarItemContent(sample: nil, settings: restored)
+        XCTAssertEqual(ordinary.columns.map(\.bottom), ["CPU", "MEM"])
+    }
+
+    func testFanVisibilityIndependentOfOtherMetrics() throws {
+        let json = #"{"fanHidden":true}"#
+        let settings = try JSONDecoder().decode(StatusSettings.self, from: Data(json.utf8))
+        let bar = StatusBarItemContent(sample: nil, settings: settings, fan: .unavailable)
+        XCTAssertEqual(bar.columns.count, 3)
+    }
+
     @MainActor
     func testMenuRowsStayInsideTheirBounds() throws {
         var settings = StatusSettings()
@@ -96,7 +148,16 @@ extension DisplayTests {
                 let preview = NSImageView(frame: NSRect(origin: .zero, size: image.size))
                 preview.image = image
                 try capture(preview, name: "MenuBar")
-                try capture(NSHostingView(rootView: SettingsView(model: settings)), name: "Settings")
+                var display = settings.value
+                display.memoryFormat = .percent
+                display.itemOrder = [.network, .cpu, .memory]
+                let bar = StatusBarItemContent(sample: monitor.sample, settings: display,
+                                               fan: FanReading(mean: 52.3, rpm: 1001))
+                let live = Image(nsImage: bar.image()).renderingMode(.template)
+                    .foregroundStyle(.white).padding(8).background(Color(white: 0.13))
+                try capture(NSHostingView(rootView: live), name: "FanMenu")
+                try capture(SettingsView(model: settings), name: "Settings")
+                try capture(SettingsView(model: settings, page: .display), name: "Display")
             }
             return size.height
         }
@@ -119,9 +180,97 @@ extension DisplayTests {
         let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
         view.cacheDisplay(in: view.bounds, to: bitmap)
         let data = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+        if let dir = ProcessInfo.processInfo.environment["STATUS_SNAPSHOT_DIR"] {
+            try data.write(to: URL(fileURLWithPath: dir).appendingPathComponent(name + ".png"))
+        }
         let attachment = XCTAttachment(data: data, uniformTypeIdentifier: "public.png")
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
+    }
+}
+
+#if FAN_LAB
+    import FanLink
+    import ServiceManagement
+
+    extension DisplayTests {
+        @MainActor
+        func testUnconfirmedHandbackIsVisible() {
+            let state = FanLabModel()
+            state.finished(FanSample(mode: 1, rpm: 1520, target: 1520, mean: 55, peak: 58), confirmed: false)
+            XCTAssertFalse(state.canStart)
+            XCTAssertTrue(state.message.contains("未确认"))
+            state.finished(FanSample(mode: 0, rpm: 1550, target: 1520, mean: 55, peak: 58), confirmed: false)
+            XCTAssertTrue(state.message.contains("自动"))
+            XCTAssertFalse(state.canStart)
+            state.finished(nil, confirmed: true)
+            XCTAssertTrue(state.message.contains("未确认"))
+        }
+
+        @MainActor
+        func testDevelopmentBundleCannotRegisterPrivilegedService() {
+            let state = FanLabModel()
+            XCTAssertFalse(state.installed)
+        }
+
+        @MainActor
+        func testApprovalIsNotReportedAsRegistrationFailure() throws {
+            let state = FanLabModel()
+            state.syncService(.requiresApproval)
+            XCTAssertTrue(state.pending)
+            XCTAssertFalse(state.enabled)
+            XCTAssertTrue(state.notice.contains("批准"))
+            XCTAssertEqual(state.serviceAction, "移除服务")
+            let view = FanLabView(model: state)
+            try capture(view, name: "FanApproval")
+            XCTAssertTrue(state.pending)
+            state.syncService(.notRegistered)
+            XCTAssertFalse(state.pending)
+            XCTAssertEqual(state.serviceAction, "启用服务")
+        }
+
+        @MainActor
+        func testFanTabDefaultsAndSize() throws {
+            let state = FanLabModel()
+            XCTAssertFalse(state.running)
+            XCTAssertEqual(state.draft.low, 49)
+            XCTAssertEqual(state.draft.high, 90)
+            XCTAssertFalse(state.canStart)
+            state.apply(FanSample(mode: 1, rpm: 1420, target: 1410, mean: 55.32, peak: 58))
+            XCTAssertFalse(state.canStart)
+            state.apply(FanSample(mode: 0, rpm: 1001, target: 1000, mean: 54.25, peak: 57))
+            XCTAssertTrue(state.canStart)
+            let view = FanLabView(model: state)
+            try capture(view, name: "FanLab")
+            for mode in [FanMode.temperature, .fixed] {
+                state.draft.mode = mode
+                try capture(FanLabView(model: state), name: mode.rawValue)
+            }
+            state.apply(nil)
+            XCTAssertFalse(state.canStart)
+        }
+    }
+#endif
+
+extension DisplayTests {
+    @MainActor
+    func testSettingsChannelDeliversOnlyWhileConnected() async throws {
+        let (parent, endpoint) = try SettingsChannel.pair()
+        let child = try SettingsChannel(endpoint)
+        var messages = 0
+        var closed = false
+        child.listen { message in
+            if case .front = message { messages += 1 }
+        } disconnected: { closed = true }
+        XCTAssertTrue(parent.send(.front))
+        XCTAssertTrue(parent.send(.front))
+        parent.close()
+        for _ in 0 ..< 50 where !closed {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(messages, 2)
+        XCTAssertTrue(closed)
+        XCTAssertFalse(child.send(.front))
     }
 }

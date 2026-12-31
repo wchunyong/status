@@ -8,7 +8,8 @@ struct StatusApp {
     @MainActor
     static func main() {
         // 安装后可从该副本核对或显式注册登录项，不启动第二份菜单栏应用。
-        if CommandLine.arguments.count == 2,
+        let isSettings = Bundle.main.bundleIdentifier?.hasSuffix(".settings") == true
+        if !isSettings, CommandLine.arguments.count == 2,
            let command = CommandLine.arguments.last, ["--login-item-status", "--enable-login-item"].contains(command)
         {
             let service = InstalledLoginItem(url: Bundle.main.bundleURL)
@@ -24,9 +25,10 @@ struct StatusApp {
             exit(service.status == .enabled ? 0 : 1)
         }
         let app = NSApplication.shared
-        let delegate = AppDelegate()
+        let delegate: NSApplicationDelegate = isSettings
+            ? SettingsClient() : AppDelegate()
         app.delegate = delegate
         app.setActivationPolicy(.accessory)
-        app.run()
+        withExtendedLifetime(delegate) { app.run() }
     }
 }

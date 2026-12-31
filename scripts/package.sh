@@ -5,13 +5,27 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 VERSION="0.1.2"
+BUILD=3
 BUNDLE_ID="com.wchunyong.status"
 ICON="assets/icon/Status.icns"
 
 echo "▶ swift build -c release"
-swift build -c release
-
-BINARY=".build/release/Status"
+case "${1:-}" in
+  --fan)
+    [[ $# == 1 ]] || exit 2
+    VERSION="0.1.9"
+    BUILD=11
+    FLAGS=(-c release -Xswiftc -DFAN_LOCAL_STATUS)
+    STATUS_FAN_LAB=1 swift build "${FLAGS[@]}" --scratch-path .build/status-local --product Status
+    swift build "${FLAGS[@]}" --package-path Experiments/FanProbe --scratch-path .build/fan-probe-local
+    BINARY=".build/status-local/release/Status"
+    ;;
+  "")
+    STATUS_FAN_LAB=0 swift build -c release
+    BINARY=".build/release/Status"
+    ;;
+  *) echo "usage: $0 [--fan]" >&2; exit 2 ;;
+esac
 OUT_DIR="build"
 APP="$OUT_DIR/Status.app"
 
@@ -64,7 +78,7 @@ cat > "$APP/Contents/Info.plist" <<EOF
   <key>CFBundleIconFile</key><string>Status</string>
   <key>CFBundleIconName</key><string>Status</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleVersion</key><string>3</string>
+  <key>CFBundleVersion</key><string>${BUILD}</string>
   <key>CFBundleShortVersionString</key><string>${VERSION}</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSUIElement</key><true/>
@@ -85,7 +99,32 @@ if [[ -z "$IDENTITY" ]]; then
   fi
 fi
 echo "▶ codesign (仅供本机使用)"
-codesign --force --sign "$IDENTITY" --timestamp=none "$APP"
+# A separate identity keeps activation and login-item ownership unambiguous.
+settings="$APP/Contents/Helpers/StatusSettings.app"
+mkdir -p "$settings/Contents/MacOS" "$settings/Contents/Resources"
+cp "$BINARY" "$settings/Contents/MacOS/StatusSettings"
+cp "$APP/Contents/Info.plist" "$settings/Contents/Info.plist"
+plutil -replace CFBundleExecutable -string StatusSettings "$settings/Contents/Info.plist"
+plutil -replace CFBundleIdentifier -string "$BUNDLE_ID.settings" "$settings/Contents/Info.plist"
+plutil -replace CFBundleDisplayName -string "Status 设置" "$settings/Contents/Info.plist"
+plutil -replace CFBundleName -string StatusSettings "$settings/Contents/Info.plist"
+if [[ -f "$ICON" ]]; then cp "$ICON" "$settings/Contents/Resources/Status.icns"; fi
+codesign --force --options runtime --sign "$IDENTITY" --timestamp=none "$settings"
+if [[ "${1:-}" == --fan ]]; then
+  [[ "$IDENTITY" != "-" ]] || { echo "温控包需要 Apple 开发者签名" >&2; exit 1; }
+  label="$BUNDLE_ID.helper"
+  plist="$APP/Contents/Library/LaunchDaemons/$label.plist"
+  mkdir -p "$(dirname "$plist")"
+  sed "s/com[.]wchunyong[.]status[.]fanlab[.]helper/$label/g" \
+    Experiments/FanProbe/com.wchunyong.status.fanlab.helper.plist > "$plist"
+  plutil -lint "$plist"
+  cp .build/fan-probe-local/release/{FanProbe,FanWatch} "$APP/Contents/MacOS/"
+  codesign --force --options runtime --sign "$IDENTITY" --identifier "$BUNDLE_ID.watch" --timestamp=none "$APP/Contents/MacOS/FanWatch"
+  codesign --force --options runtime --sign "$IDENTITY" --identifier "$label" --timestamp=none "$APP/Contents/MacOS/FanProbe"
+  codesign --force --options runtime --sign "$IDENTITY" --timestamp=none "$APP"
+else
+  codesign --force --sign "$IDENTITY" --timestamp=none "$APP"
+fi
 codesign --verify --strict --deep "$APP"
 
 echo "✅ built: $APP"
